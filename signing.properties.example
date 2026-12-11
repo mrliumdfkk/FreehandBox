@@ -1,0 +1,5 @@
+# Copy to signing.properties (gitignored) and fill in your own values.
+# The keystore path is resolved relative to the project root.
+FREEHAND_KEYSTORE=freehandbox.keystore
+FREEHAND_KEY_ALIAS=freehandbox
+FREEHAND_KEY_PASS=change-me

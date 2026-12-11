@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The conversation WebView fills the screen. The browser and privilege entries
+     are NOT native buttons floating above it any more: they now live inside the
+     Freehand web top bar itself (see index.html .head-tools), rendered by the web
+     UI through the same .icon style as its other buttons, and they call back into
+     this app through the Android JS bridge. So this layout is just the WebView
+     host; the WebView is added in code. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <FrameLayout
+        android:id="@+id/web_host"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+</FrameLayout>

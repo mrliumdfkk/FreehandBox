@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark theme: the parent is what the system paints BEFORE onCreate draws its first
+         frame, and during the boot gap. A Light parent with a white windowBackground is
+         exactly the white flash; this dark theme makes both the pre-layout frame and the
+         loading screen the same brand background, so there is no flash at all. -->
+    <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/fh_bg</item>
+        <item name="android:colorBackground">@color/fh_bg</item>
+        <item name="android:statusBarColor">@color/fh_bg</item>
+        <item name="android:navigationBarColor">@color/fh_bg</item>
+    </style>
+</resources>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Minimum accessibility-service configuration. This service exists so the user
+     can grant Freehand accessibility at all; in this version it does nothing with
+     the events it could receive (no screen reading, no auto-clicking, no global
+     actions). Declared event types none and capabilities none keeps the granted
+     surface as small as Android allows. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:canRetrieveWindowContent="false"
+    android:description="@string/privilege_accessibility_desc"
+    android:notificationTimeout="100" />

@@ -1,0 +1,57 @@
+--- a/session.py
++++ b/session.py
+@@ -568,6 +568,40 @@
+     return config
+ 
+ 
++def init_workspace(cwd: Path) -> None:
++    """Make a freshly created workspace folder a git repository with an initial commit, so the
++    workbench's Git panel works from the start instead of reporting "not a git repository".
++
++    Best effort by design: git is a nice-to-have at folder creation, not a precondition for
++    starting a session, so any failure (git absent, unwritable folder, refuse) is swallowed and
++    the folder is left as-is. Runs right after the folder is created (so it has nothing in it
++    yet) -- a folder the person opened is theirs and never touched.
++
++    The local user.name/email mean the initial commit succeeds even when the container has no
++    global git identity; they also make commits work from the panel without extra setup.
++    """
++    try:
++        # `-b main` names the branch (supported by the bundled git 2.45; avoids the old
++        # default "master"). -q only quiets the hint text.
++        subprocess.run([*GIT, "init", "-b", "main", "-q"], cwd=cwd, capture_output=True,
++                       timeout=15, stdin=subprocess.DEVNULL)
++        # A git identity is required to commit; set it locally (not globally) so nothing
++        # outside this repository is affected. A missing identity makes `git commit` fail.
++        subprocess.run([*GIT, "config", "user.email", "freehandbox@localhost"], cwd=cwd,
++                       capture_output=True, timeout=10, stdin=subprocess.DEVNULL)
++        subprocess.run([*GIT, "config", "user.name", "FreehandBox"], cwd=cwd,
++                       capture_output=True, timeout=10, stdin=subprocess.DEVNULL)
++        # Seed a repository so the panel opens clean rather than showing every file as new.
++        # `add --all` on an empty folder is a no-op, and `commit --allow-empty` gives HEAD a
++        # real base to diff and build on.
++        subprocess.run([*GIT, "add", "--all"], cwd=cwd, capture_output=True, timeout=15,
++                       stdin=subprocess.DEVNULL)
++        subprocess.run([*GIT, "commit", "-q", "--allow-empty", "-m", "Initial commit"],
++                       cwd=cwd, capture_output=True, timeout=15, stdin=subprocess.DEVNULL)
++    except (OSError, subprocess.SubprocessError):
++        return
++
++
+ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | None = None,
+            project: bool = True, worktree: dict[str, Any] | None = None, web: bool = False) -> Path:
+     sid = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
+@@ -578,6 +612,13 @@
+         # Outside the session: trashing its conversation must not remove files a branch still works on.
+         cwd = (auth.home() / "workspaces" / sid).resolve()
+         cwd.mkdir(parents=True)
++        # FreehandBox: a freshly created workspace is a git repository from the start, so the
++        # workbench's Git panel works instead of reporting "not a git repository". The panel
++        # (workbench.git_root) runs `git rev-parse` and fails hard outside a repo; git itself is
++        # a normal feature here (bundled in the rootfs). Only auto-inits when FREEHAND creates
++        # this folder -- a folder the person opened is theirs and never touched. Best effort:
++        # if git is missing or refuses, session creation carries on (not a fatal step).
++        init_workspace(cwd)
+     prompt = PROMPT.read_text(encoding="utf-8")
+     prompt += DISPLAY_NOTE if web else ""
+     (d / "prompt.md").write_text(prompt + (INTERACTIVE_NOTE if interactive else ""), encoding="utf-8")

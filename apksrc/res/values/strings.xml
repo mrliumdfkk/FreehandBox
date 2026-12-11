@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FreehandBox</string>
+    <string name="loading">Starting Freehand…</string>
+    <string name="loading_hint">First launch unpacks the Linux userspace; later launches reuse it.</string>
+    <string name="retry">Retry</string>
+
+    <!-- In-app browser -->
+    <string name="browser_title">浏览器</string>
+    <string name="browser_settings">浏览器设置</string>
+    <string name="browser_close">关闭浏览器</string>
+    <string name="browser_minimize">最小化（返回对话）</string>
+    <string name="browser_newtab">新建标签</string>
+    <string name="browser_close_tab">关闭标签页</string>
+    <string name="browser_reload">刷新</string>
+    <string name="browser_back">后退</string>
+    <string name="browser_forward">前进</string>
+    <string name="browser_url_hint">搜索或输入网址</string>
+    <string name="browser_done">完成</string>
+    <string name="browser_ua">用户代理</string>
+    <string name="browser_ua_mobile">移动 Chrome (Android)</string>
+    <string name="browser_ua_desktop">桌面 Chrome (Linux)</string>
+    <string name="browser_ua_custom">自定义</string>
+    <string name="browser_ua_custom_hint">输入自定义 UA 字符串</string>
+    <string name="browser_viewport">Web Viewport</string>
+    <string name="browser_viewport_default">Default (auto by UA)</string>
+    <string name="browser_viewport_custom">Custom</string>
+    <string name="browser_viewport_hint">宽 × 高，如 1024×768</string>
+    <string name="browser_timeout">空闲标签页超时</string>
+    <string name="browser_timeout_hint">为节省内存，未使用的标签页将在该分钟数后关闭（默认 15，1–240）</string>
+    <string name="browser_minutes">分钟</string>
+    <string name="browser_apply">应用</string>
+    <string name="browser_cookies">Cookie 与网站数据</string>
+    <string name="browser_cookies_none">没有存储的 Cookie</string>
+    <string name="browser_clear_cookies">清除所有 Cookie 与数据</string>
+    <string name="browser_cookies_some">已有存储的 Cookie 和网站数据</string>
+    <string name="browser_cleared">已清除</string>
+    <string name="browser_applied">已应用</string>
+    <string name="browser_open">打开浏览器</string>
+
+    <!-- Privilege status page -->
+    <string name="privilege_title">特权权限</string>
+    <string name="privilege_subtitle">Freehand 可选的系统级权限状态</string>
+    <string name="privilege_root_title">Root</string>
+    <string name="privilege_root_desc">通过设备 Root 管理器执行 su，获得系统级 shell。Freehand 不会自动申请；仅在点击检查时执行一次 su -c id。</string>
+    <string name="privilege_shizuku_title">Shizuku</string>
+    <string name="privilege_shizuku_desc">通过 Shizuku 服务访问受限 Android API。需运行 Shizuku 并由用户授权本应用；授权后可在下方命令测试中执行命令（无需 Root）。</string>
+    <string name="privilege_accessibility_title">无障碍服务</string>
+    <string name="privilege_accessibility_desc">Android 无障碍 AccessibilityService。必须由用户在系统设置中手动开启；点击此卡可直接打开系统无障碍设置。本版本服务为最小空实现，不读取屏幕内容、不自动点击。</string>
+    <string name="privilege_allfiles_title">全部文件访问</string>
+    <string name="privilege_allfiles_desc">Android 11+ 的“所有文件访问权限”（MANAGE_EXTERNAL_STORAGE）。授权后 Freehand 可将 proot 中的文件/文件夹导出到手机 Download/FreehandBox 目录。需你在系统设置中手动开启。</string>
+    <string name="privilege_allfiles_status_granted">已授权</string>
+    <string name="privilege_allfiles_status_denied">未授权（点击卡片开启）</string>
+    <string name="privilege_allfiles_status_legacy">旧版存储权限（Android 10 及以下）</string>
+    <string name="privilege_action_open_allfiles">打开设置</string>
+    <string name="privilege_action_check">检查</string>
+    <string name="privilege_action_open_settings">打开设置</string>
+    <string name="privilege_action_open_shizuku">启动 Shizuku</string>
+    <string name="privilege_status_granted">已授权</string>
+    <string name="privilege_status_denied">未授权</string>
+    <string name="privilege_status_not_installed">未安装 Shizuku</string>
+    <string name="privilege_status_not_running">Shizuku 未运行</string>
+    <string name="privilege_status_not_authorized">未授权（点击卡片授权）</string>
+    <string name="privilege_status_enabled">已启用</string>
+    <string name="privilege_status_disabled">未启用</string>
+    <string name="privilege_status_unknown">未知</string>
+    <string name="privilege_root_disclaimer">仅在你点击检查或刷新后执行 su -c id；不存储输出，不影响其他功能。</string>
+
+    <!-- Detailed privilege state, borrowed from the reference Root-permission page -->
+    <string name="privilege_refresh">刷新状态</string>
+    <string name="privilege_root_state_title">Root 状态</string>
+    <string name="privilege_root_obtained">已获取</string>
+    <string name="privilege_root_not_obtained">未获取</string>
+    <string name="privilege_root_su_path">su 路径：%s</string>
+    <string name="privilege_root_uid_line">以 root (uid=0) 权限执行命令，权限最高。</string>
+    <string name="privilege_root_uid_fail">未能以 uid=0 执行；设备可能未 Root 或 su 被拒绝。</string>
+    <string name="privilege_about_title">关于权限执行</string>
+    <string name="privilege_about_priority">· 优先级：Root &gt; Shizuku &gt; proot</string>
+    <string name="privilege_about_proot">· proot 显示的 uid=0 只是用户空间模拟，不是 Android Root</string>
+    <string name="privilege_about_explicit">· 所有特权操作都需你主动授权，Freehand 不会静默提权</string>
+    <string name="privilege_about_local">· 命令测试仅在设备本地执行，结果不离开手机</string>
+
+    <!-- Command test area -->
+    <string name="privilege_cmd_section">命令测试</string>
+    <string name="privilege_cmd_backend">Shell 命令（Root 权限）</string>
+    <string name="privilege_cmd_hint">输入要执行的命令，如 id</string>
+    <string name="privilege_cmd_run">执行命令</string>
+    <string name="privilege_cmd_result">结果</string>
+    <string name="privilege_cmd_exit">退出码：%d</string>
+    <string name="privilege_cmd_stdout">--- stdout ---</string>
+    <string name="privilege_cmd_stderr">--- stderr ---</string>
+    <string name="privilege_cmd_empty">（无输出）</string>
+    <string name="privilege_cmd_root_required">需要 Root 或 Shizuku 授权后才能执行。</string>
+
+    <!-- Quick actions -->
+    <string name="privilege_quick_section">快捷操作</string>
+    <string name="privilege_quick_id">当前用户（验证 uid=0）</string>
+    <string name="privilege_quick_whoami">当前用户名</string>
+    <string name="privilege_quick_mounts">挂载点（前 20 行）</string>
+    <string name="privilege_quick_clear">清空结果</string>
+</resources>

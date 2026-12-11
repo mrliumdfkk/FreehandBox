@@ -1,0 +1,106 @@
+--- a/web/workbench.js
++++ b/web/workbench.js
+@@ -95,10 +95,81 @@
+     wrap.append(el("span", "", title), input);
+     return { wrap, input };
+   };
++  // A list control that opens a lightweight menu, not another modal dialog.
++  // Android WebView renders <select> option lists and <dialog>s as system
++  // popups, so settings choices use a button plus the in-page .pop menu that
++  // already works everywhere else (language, font, size, editor and scope).
++  const choiceSelect = (options, value, change) => {
++    const node = el("button", "settings-choice");
++    node.type = "button";
++    node.setAttribute("aria-haspopup", "listbox");
++    node.setAttribute("aria-expanded", "false");
++    let current = value;
++    const label = () => options.find(([v]) => v === current)?.[1] || "";
++    node.textContent = label();
++    node.addEventListener("click", () => {
++      window.freehandPopMenu(node, options.map(([v, text]) => [
++        el("span", "menu-label", text), () => {
++          if (v === current) return;
++          current = v;
++          node.textContent = label();
++          change?.(current);
++        }, v === current ? "on" : "",
++      ]), "settings-choice-menu");
++    });
++    return node;
++  };
++  // Every settings <select> is really an in-page menu: WebView paints native
++  // option lists as opaque system popups, even when the rest of the dialog is
++  // dark. This keeps the <select> surface (value / append / replaceChildren /
++  // change) so call sites stay unchanged, but renders a button and .pop menu.
+   const select = (options, value, change) => {
+-    const node = el("select");
+-    for (const [v, name] of options) { const opt = el("option", "", name); opt.value = v; node.append(opt); }
+-    node.value = value;
++    const node = el("button", "settings-choice");
++    node.type = "button";
++    node.setAttribute("aria-haspopup", "listbox");
++    node.setAttribute("aria-expanded", "false");
++    const items = [];
++    let current = value ?? "";
++    const label = () => {
++      const found = items.find(([v]) => String(v) === String(current));
++      return found ? found[1] : "";
++    };
++    const render = () => { node.textContent = label(); };
++    const readOption = (opt) => [opt.value ?? "", opt.textContent ?? "", opt.title || ""];
++    const setItems = (next) => {
++      items.length = 0;
++      for (const [v, name] of next) items.push([v, name]);
++      render();
++    };
++    node.append = (...nodes) => {
++      for (const opt of nodes) if (opt?.tagName === "OPTION") items.push(readOption(opt));
++      render();
++      return node;
++    };
++    node.replaceChildren = (...nodes) => {
++      items.length = 0;
++      for (const opt of nodes) if (opt?.tagName === "OPTION") items.push(readOption(opt));
++      render();
++      return node;
++    };
++    Object.defineProperty(node, "value", {
++      get: () => current,
++      set: (next) => { current = next ?? ""; render(); },
++      configurable: true,
++    });
++    node.addEventListener("click", () => {
++      node.setAttribute("aria-expanded", "true");
++      window.freehandPopMenu(node, items.map(([v, text, title]) => [
++        el("span", "menu-label", text), () => {
++          if (String(v) === String(current)) return;
++          current = v;
++          render();
++          node.dispatchEvent(new Event("change", { bubbles: true }));
++        }, String(v) === String(current) ? "on" : "",
++      ]), "settings-choice-menu");
++      if (items.length === 0) node.setAttribute("aria-expanded", "false");
++    });
++    setItems(options || []);
+     if (change) node.addEventListener("change", () => change(node.value));
+     return node;
+   };
+@@ -2526,13 +2597,15 @@
+       const themeNow = ["light", "dark"].includes(document.documentElement.dataset.theme)
+         ? document.documentElement.dataset.theme : "system";
+       const change = (key, v) => { prefs[key] = v; keep("freehand.appearance", prefs); applyAppearance(); };
+-      const font = select([["system", tr("System", "系统")], ["serif", tr("Serif", "衬线")],
++      const font = choiceSelect([["system", tr("System", "系统")], ["serif", tr("Serif", "衬线")],
+         ["mono", tr("Monospace", "等宽")]], prefs.font, (v) => change("font", v));
+       // a size to pick from a list, as in the system's own settings, not a number to type and check
+       const px = Math.min(22, Math.max(12, Number(prefs.size) || 14));
+       const sizes = [...new Set([12, 13, 14, 15, 16, 17, 18, 20, 22, px])].sort((a, b) => a - b);
+-      const fontSize = select(sizes.map((n) => [String(n), `${n} px`]), String(px), (v) => change("size", Number(v)));
+-      const language = select([["en", "English"], ["zh", "简体中文"]], prefs.language, (v) => change("language", v));
++      const fontSize = choiceSelect(sizes.map((n) => [String(n), `${n} px`]), String(px),
++        (v) => change("size", Number(v)));
++      const language = choiceSelect([["en", "English"], ["zh", "简体中文"]], prefs.language,
++        (v) => change("language", v));
+       font.setAttribute("aria-label", "Font"); fontSize.setAttribute("aria-label", "Font size");
+       language.setAttribute("aria-label", "Language");
+       body.append(el("h3", "", tr("Appearance", "外观")),

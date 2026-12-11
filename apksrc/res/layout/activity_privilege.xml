@@ -1,0 +1,400 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Privilege status page, modeled on the reference Root-permission screen.
+     Top to bottom: a title bar; three compact status cards (Root with full
+     probe detail, Shizuku, Accessibility); a wide refresh button; an "about
+     privilege execution" card that spells out the priority order (Root >
+     Shizuku > proot) so the fake proot uid=0 is never mistaken for real root;
+     a command-test area (input + run button + live result) that lets the user
+     verify root directly; and quick-action rows that run preset diagnostic
+     commands. -->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/fh_bg"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <!-- Title bar -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingBottom="8dp">
+
+            <ImageButton
+                android:id="@+id/btn_back"
+                android:layout_width="40dp" android:layout_height="40dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:src="@drawable/ic_br_back"
+                android:contentDescription="@string/privilege_title"
+                android:tint="@color/fh_ink" />
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/privilege_title"
+                android:textColor="@color/fh_ink"
+                android:textSize="18sp"
+                android:paddingLeft="8dp" />
+        </LinearLayout>
+
+        <!-- ── Root state card (detailed) ──────────────────────────────── -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@drawable/fh_card_bg"
+            android:padding="16dp"
+            android:layout_marginBottom="12dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/privilege_root_state_title"
+                android:textColor="@color/fh_ink"
+                android:textSize="15sp"
+                android:textStyle="bold"
+                android:paddingBottom="8dp" />
+
+            <TextView
+                android:id="@+id/root_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/privilege_status_unknown"
+                android:textColor="@color/fh_muted"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:paddingBottom="4dp" />
+
+            <TextView
+                android:id="@+id/root_su_path"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="@color/fh_muted"
+                android:textSize="12sp"
+                android:fontFamily="monospace"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/root_uid_line"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="@color/fh_muted"
+                android:textSize="12sp"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <!-- ── Shizuku card ────────────────────────────────────────────── -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@drawable/fh_card_bg"
+            android:padding="16dp"
+            android:layout_marginBottom="12dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/privilege_shizuku_title"
+                android:textColor="@color/fh_ink"
+                android:textSize="15sp"
+                android:textStyle="bold"
+                android:paddingBottom="8dp" />
+
+            <TextView
+                android:id="@+id/shizuku_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/privilege_status_unknown"
+                android:textColor="@color/fh_muted"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:paddingBottom="4dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/privilege_shizuku_desc"
+                android:textColor="@color/fh_muted"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- ── Accessibility card ──────────────────────────────────────── -->
+        <LinearLayout
+            android:id="@+id/accessibility_card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@drawable/fh_card_bg"
+            android:padding="16dp"
+            android:layout_marginBottom="12dp"
+            android:clickable="true"
+            android:focusable="true">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/privilege_accessibility_title"
+                android:textColor="@color/fh_ink"
+                android:textSize="15sp"
+                android:textStyle="bold"
+                android:paddingBottom="8dp" />
+
+            <TextView
+                android:id="@+id/accessibility_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/privilege_status_unknown"
+                android:textColor="@color/fh_muted"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:paddingBottom="4dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/privilege_accessibility_desc"
+                android:textColor="@color/fh_muted"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- ── All files access card ───────────────────────────────────── -->
+        <LinearLayout
+            android:id="@+id/allfiles_card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@drawable/fh_card_bg"
+            android:padding="16dp"
+            android:layout_marginBottom="12dp"
+            android:clickable="true"
+            android:focusable="true">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/privilege_allfiles_title"
+                android:textColor="@color/fh_ink"
+                android:textSize="15sp"
+                android:textStyle="bold"
+                android:paddingBottom="8dp" />
+
+            <TextView
+                android:id="@+id/allfiles_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/privilege_status_unknown"
+                android:textColor="@color/fh_muted"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:paddingBottom="4dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/privilege_allfiles_desc"
+                android:textColor="@color/fh_muted"
+                android:textSize="12sp"
+                android:paddingBottom="12dp" />
+
+            <Button
+                android:id="@+id/allfiles_open_btn"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:text="@string/privilege_action_open_allfiles"
+                android:textColor="@color/fh_accent"
+                android:backgroundTint="@color/fh_side" />
+        </LinearLayout>
+
+        <!-- Refresh all button -->
+        <Button
+            android:id="@+id/btn_refresh"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginBottom="16dp"
+            android:text="@string/privilege_refresh"
+            android:textColor="@color/fh_accent"
+            android:backgroundTint="@color/fh_side" />
+
+        <!-- ── About privilege execution ───────────────────────────────── -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@drawable/fh_card_bg"
+            android:padding="16dp"
+            android:layout_marginBottom="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/privilege_about_title"
+                android:textColor="@color/fh_ink"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:paddingBottom="8dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/privilege_about_priority"
+                android:textColor="@color/fh_muted"
+                android:textSize="12sp"
+                android:paddingBottom="4dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/privilege_about_proot"
+                android:textColor="@color/fh_muted"
+                android:textSize="12sp"
+                android:paddingBottom="4dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/privilege_about_explicit"
+                android:textColor="@color/fh_muted"
+                android:textSize="12sp"
+                android:paddingBottom="4dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/privilege_about_local"
+                android:textColor="@color/fh_muted"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- ── Command test ────────────────────────────────────────────── -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/privilege_cmd_section"
+            android:textColor="@color/fh_ink"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:paddingBottom="8dp" />
+
+        <TextView
+            android:id="@+id/cmd_backend_label"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/privilege_cmd_backend"
+            android:textColor="@color/fh_muted"
+            android:textSize="11sp"
+            android:paddingBottom="6dp" />
+
+        <EditText
+            android:id="@+id/cmd_input"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/fh_urlbar_bg"
+            android:padding="12dp"
+            android:hint="@string/privilege_cmd_hint"
+            android:textColorHint="@color/fh_muted"
+            android:textColor="@color/fh_ink"
+            android:textSize="13sp"
+            android:fontFamily="monospace"
+            android:singleLine="true"
+            android:imeOptions="actionGo"
+            android:layout_marginBottom="8dp" />
+
+        <Button
+            android:id="@+id/btn_cmd_run"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:text="@string/privilege_cmd_run"
+            android:textColor="@color/fh_ink"
+            android:backgroundTint="@color/fh_side"
+            android:layout_marginBottom="8dp" />
+
+        <LinearLayout
+            android:id="@+id/cmd_result_box"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@drawable/fh_urlbar_bg"
+            android:padding="12dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/cmd_result_exit"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="@color/fh_muted"
+                android:textSize="12sp"
+                android:paddingBottom="6dp" />
+
+            <TextView
+                android:id="@+id/cmd_result_out"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="@color/fh_ink"
+                android:textSize="12sp"
+                android:fontFamily="monospace" />
+        </LinearLayout>
+
+        <!-- ── Quick actions ───────────────────────────────────────────── -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/privilege_quick_section"
+            android:textColor="@color/fh_ink"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:paddingTop="16dp"
+            android:paddingBottom="8dp" />
+
+        <Button
+            android:id="@+id/btn_quick_id"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/privilege_quick_id"
+            android:textColor="@color/fh_accent"
+            android:backgroundTint="@color/fh_side"
+            android:layout_marginBottom="6dp" />
+
+        <Button
+            android:id="@+id/btn_quick_whoami"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/privilege_quick_whoami"
+            android:textColor="@color/fh_accent"
+            android:backgroundTint="@color/fh_side"
+            android:layout_marginBottom="6dp" />
+
+        <Button
+            android:id="@+id/btn_quick_mounts"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/privilege_quick_mounts"
+            android:textColor="@color/fh_accent"
+            android:backgroundTint="@color/fh_side"
+            android:layout_marginBottom="6dp" />
+
+        <Button
+            android:id="@+id/btn_quick_clear"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/privilege_quick_clear"
+            android:textColor="@color/fh_muted"
+            android:backgroundTint="@color/fh_side" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/privilege_root_disclaimer"
+            android:textColor="@color/fh_muted"
+            android:textSize="11sp"
+            android:paddingTop="12dp" />
+    </LinearLayout>
+</ScrollView>

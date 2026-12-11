@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark brand palette, matching Freehand's own web theme (app.css bg variables) so
+         the native splash and the web UI read as one product, not a light-to-dark flash. -->
+    <color name="fh_bg">#0F0F11</color>
+    <color name="fh_side">#141417</color>
+    <color name="fh_ink">#EDEDEF</color>
+    <color name="fh_muted">#9B9BA4</color>
+    <color name="fh_accent">#4F8CFF</color>
+</resources>

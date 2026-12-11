@@ -1,0 +1,33 @@
+--- a/web/panels.js
++++ b/web/panels.js
+@@ -319,6 +319,9 @@
+     const pop = el("div", "pop branches-menu");
+     pop.setAttribute("role", "dialog");
+     pop.setAttribute("aria-label", tr("Choose a branch", "选择分支"));
++    // Focus the panel, not the search box, on open: a focused input raises the IME, whose resize used to close
++    // the menu (see typeAhead in app.js). Arrows/Enter still work from the panel's own keydown handler.
++    pop.tabIndex = -1;
+     const actions = (rows, cls) => {
+       const box = el("div", cls);
+       for (const row of rows) {
+@@ -357,7 +360,8 @@
+     };
+     pop.addEventListener("keydown", (event) => {
+       if (composing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
+-      if (event.target !== search && !list.contains(event.target)) return;
++      // The panel holds focus on open (typeAhead), so arrows move the highlight from there too; the search box's
++      // Enter means "use the first match" and only fires while focus is in that box.
+       const items = [...list.querySelectorAll("button")], at = items.indexOf(document.activeElement);
+       if (event.key === "Enter" && event.target === search) {
+         event.preventDefault();
+@@ -389,8 +393,8 @@
+     // Filtering keeps the popup attached to the chip, on the same side as the unfiltered list.
+     search.addEventListener("input", () => { draw(); place(); });
+     place();
+-    search.focus({ preventScroll: true });
+-    watchMenu(pop, branchChip);
++    typeAhead(pop, search, () => { draw(); place(); });
++    watchMenu(pop, branchChip, place);
+   }
+   branchChip.addEventListener("click", () => {
+     const s = summary;

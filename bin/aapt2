@@ -1,0 +1,5 @@
+#!/bin/sh
+# x86_64 aapt2 under qemu (this host is aarch64; Google ships no aarch64 aapt2)
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+SDK=${ANDROID_SDK:-$ROOT/android-sdk}
+exec /usr/bin/qemu-x86_64-static "$SDK/build-tools/34.0.0/aapt2" "$@"

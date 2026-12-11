@@ -1,0 +1,174 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Browser settings panel, dark to match Freehand. A scrollable column of
+     four groups: user agent, web viewport, idle-tab timeout, cookie data. -->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/fh_dialog_bg"
+    android:clipToPadding="false"
+    android:padding="1dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <!-- Title row: heading + Done -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+            <TextView
+                android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/browser_settings"
+                android:textColor="@color/fh_ink" android:textSize="18sp" />
+            <Button
+                android:id="@+id/btn_done"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="@string/browser_done"
+                style="?android:attr/buttonBarPositiveButtonStyle" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="12dp"
+            android:background="#2A2A30" />
+
+        <!-- User agent -->
+        <TextView
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="@string/browser_ua"
+            android:textColor="@color/fh_ink" android:textSize="15sp" />
+        <RadioGroup
+            android:id="@+id/ua_group"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="4dp">
+            <RadioButton android:id="@+id/ua_mobile"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="@string/browser_ua_mobile"
+                android:textColor="@color/fh_ink" android:buttonTint="@color/fh_accent" />
+            <RadioButton android:id="@+id/ua_desktop"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="@string/browser_ua_desktop"
+                android:textColor="@color/fh_ink" android:buttonTint="@color/fh_accent" />
+            <RadioButton android:id="@+id/ua_custom"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="@string/browser_ua_custom"
+                android:textColor="@color/fh_ink" android:buttonTint="@color/fh_accent" />
+        </RadioGroup>
+        <EditText
+            android:id="@+id/ua_custom_input"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:background="@drawable/fh_urlbar_bg"
+            android:padding="8dp"
+            android:textColor="@color/fh_ink"
+            android:hint="@string/browser_ua_custom_hint"
+            android:textColorHint="@color/fh_muted"
+            android:inputType="text"
+            android:visibility="gone" />
+
+        <View
+            android:layout_width="match_parent" android:layout_height="1dp"
+            android:layout_marginTop="12dp" android:background="#2A2A30" />
+
+        <!-- Viewport -->
+        <TextView
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/browser_viewport"
+            android:textColor="@color/fh_ink" android:textSize="15sp" />
+        <RadioGroup
+            android:id="@+id/vp_group"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="4dp">
+            <RadioButton android:id="@+id/vp_default"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="@string/browser_viewport_default"
+                android:textColor="@color/fh_ink" android:buttonTint="@color/fh_accent" />
+            <RadioButton android:id="@+id/vp_custom"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="@string/browser_viewport_custom"
+                android:textColor="@color/fh_ink" android:buttonTint="@color/fh_accent" />
+        </RadioGroup>
+        <EditText
+            android:id="@+id/vp_custom_input"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:background="@drawable/fh_urlbar_bg"
+            android:padding="8dp"
+            android:textColor="@color/fh_ink"
+            android:hint="@string/browser_viewport_hint"
+            android:textColorHint="@color/fh_muted"
+            android:inputType="text"
+            android:visibility="gone" />
+
+        <View
+            android:layout_width="match_parent" android:layout_height="1dp"
+            android:layout_marginTop="12dp" android:background="#2A2A30" />
+
+        <!-- Idle timeout -->
+        <TextView
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/browser_timeout"
+            android:textColor="@color/fh_ink" android:textSize="15sp" />
+        <LinearLayout
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginTop="4dp">
+            <EditText
+                android:id="@+id/timeout_input"
+                android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:background="@drawable/fh_urlbar_bg"
+                android:padding="8dp"
+                android:textColor="@color/fh_ink"
+                android:hint="@string/browser_timeout_hint"
+                android:textColorHint="@color/fh_muted"
+                android:inputType="number"
+                android:text="15" />
+            <TextView
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginLeft="8dp"
+                android:text="@string/browser_minutes"
+                android:textColor="@color/fh_muted" />
+            <Button
+                android:id="@+id/btn_timeout_apply"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginLeft="8dp"
+                android:text="@string/browser_apply"
+                style="?android:attr/buttonBarButtonStyle" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent" android:layout_height="1dp"
+            android:layout_marginTop="12dp" android:background="#2A2A30" />
+
+        <!-- Cookies -->
+        <TextView
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/browser_cookies"
+            android:textColor="@color/fh_ink" android:textSize="15sp" />
+        <TextView
+            android:id="@+id/cookie_status"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="@string/browser_cookies_none"
+            android:textColor="@color/fh_muted" />
+        <Button
+            android:id="@+id/btn_clear_cookies"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="@string/browser_clear_cookies"
+            android:textColor="#FF6B6B"
+            style="?android:attr/buttonBarButtonStyle" />
+    </LinearLayout>
+</ScrollView>

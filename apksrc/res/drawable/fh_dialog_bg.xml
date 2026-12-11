@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Rounded panel background for the browser settings dialog:
+     dark fill, subtle colored stroke, 8dp corners. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/fh_side" />
+    <stroke
+        android:width="1dp"
+        android:color="@color/fh_accent" />
+    <corners android:radius="8dp" />
+    <padding
+        android:left="0dp"
+        android:top="0dp"
+        android:right="0dp"
+        android:bottom="0dp" />
+</shape>

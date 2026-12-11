@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from logo-on-dark.svg by tools/make_icon.py. Do not edit by hand. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+  <background android:drawable="@drawable/fh_ic_bg"/>
+  <foreground android:drawable="@drawable/fh_mark"/>
+</adaptive-icon>

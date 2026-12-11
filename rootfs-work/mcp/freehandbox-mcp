@@ -1,0 +1,1069 @@
+#!/usr/bin/env python3
+"""FreehandBox MCP bridge.
+
+Exposes the phone's Android privileges and the in-app browser to the Freehand
+model, which runs inside proot and cannot see /system, the Shizuku binder, or
+the app's WebView DevTools endpoint on its own.
+
+Two groups of tools:
+
+* device_status / run_command -- forwarded to the FreehandBox app's abstract
+  socket (\\0com.msr.freehandbox.bridge), where `su` or Shizuku actually run.
+  Nothing is executed here; the app owns all privilege checks.
+
+* browser_* -- the app enables WebView debugging, which creates a second
+  abstract socket (webview_devtools_remote_<pid>). This process finds it in
+  /proc/net/unix and speaks Chrome DevTools Protocol to it directly (HTTP for
+  tab listing, WebSocket for commands). No Playwright/Chromium is involved.
+
+Transport: MCP over stdin/stdout, one JSON-RPC message per line.
+"""
+import base64
+import json
+import os
+import socket
+import struct
+import sys
+import time
+import urllib.parse
+
+BRIDGE = b"\0com.msr.freehandbox.bridge"
+PROTOCOL = "2025-06-18"
+APP_PACKAGE = b"com.msr.freehandbox"
+SHOT_DIR = "/root/.freehandbox/screenshots"
+LAST_TARGET_FILE = "/root/.freehandbox/last-target"
+
+# The MCP client starts a fresh process per call, so in-memory state does not
+# survive between tools. The page id chosen by the last browser_open is written
+# to LAST_TARGET_FILE so later eval/click/screenshot calls (with no explicit
+# target) pick the page the person actually asked to open.
+
+# ---------------------------------------------------------------- app bridge --
+
+def call_app(req, timeout=180):
+    """Send one request to the FreehandBox app bridge and parse its reply."""
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    s.connect(BRIDGE)
+    s.sendall(json.dumps(req).encode("utf-8") + b"\n")
+    buf = b""
+    while b"\n" not in buf:
+        chunk = s.recv(65536)
+        if not chunk:
+            break
+        buf += chunk
+    s.close()
+    line = buf.split(b"\n", 1)[0]
+    if not line:
+        raise RuntimeError(
+            "the FreehandBox bridge closed without a reply "
+            "(is the app running?)"
+        )
+    return json.loads(line.decode("utf-8", "replace"))
+
+# ------------------------------------------------------------ devtools socket --
+
+def _app_pids():
+    """PIDs whose argv[0] is exactly the app package (the app process).
+
+    We must NOT match "cmdline contains the package": proot is launched with
+    `-r /data/data/com.msr.freehandbox/files/rootfs`, so the proot process (and
+    its sh wrapper) also mention the package in argv. Matching those makes us
+    look for webview_devtools_remote_<proot_pid>, which never exists -- the
+    flaky failure the Freehand agent hit.
+    """
+    found = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            with open("/proc/%s/cmdline" % name, "rb") as f:
+                args = f.read().split(b"\0")
+        except OSError:
+            continue
+        if args and args[0] == APP_PACKAGE:
+            found.append(int(name))
+    return found
+
+
+def _devtools_addr():
+    pids = _app_pids()
+    if not pids:
+        raise RuntimeError("FreehandBox is not running")
+    try:
+        with open("/proc/net/unix") as f:
+            unix = f.read()
+    except OSError:
+        unix = ""
+    for pid in pids:
+        name = "webview_devtools_remote_%d" % pid
+        if name in unix:
+            return b"\0" + name.encode()
+    raise RuntimeError(
+        "WebView DevTools socket is not up (looked for pid %s). Backend 0.1.26+ "
+        "enables it at startup; if you just installed, relaunch the app and open "
+        "the browser once." % pids
+    )
+
+
+def _devtools_http(path, timeout=20):
+    """GET a path from the WebView DevTools HTTP endpoint."""
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    try:
+        s.connect(_devtools_addr())
+        s.sendall(("GET %s HTTP/1.1\r\nHost: localhost\r\n"
+                   "Connection: close\r\n\r\n" % path).encode())
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            chunk = s.recv(4096)
+            if not chunk:
+                break
+            buf += chunk
+        head, _, body = buf.partition(b"\r\n\r\n")
+        length = 0
+        for line in head.split(b"\r\n")[1:]:
+            if line.lower().startswith(b"content-length:"):
+                try:
+                    length = int(line.split(b":", 1)[1].strip())
+                except ValueError:
+                    length = 0
+        while len(body) < length:
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            body += chunk
+        return body[:length] if length else body
+    finally:
+        try:
+            s.close()
+        except Exception:
+            pass
+
+
+def _targets():
+    raw = _devtools_http("/json/list")
+    if not raw:
+        return []
+    try:
+        return json.loads(raw.decode("utf-8", "replace"))
+    except Exception:
+        return []
+
+
+def _pick_target(target_id=None):
+    pages = [t for t in _targets()
+             if t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
+    if not pages:
+        raise RuntimeError(
+            "no debuggable WebView page. Call browser_open first, then retry."
+        )
+    if target_id:
+        for t in pages:
+            if t.get("id") == target_id:
+                return t
+        raise RuntimeError("target not found: %s" % target_id)
+    # Without an explicit target, prefer the page browser_open most recently
+    # opened (the /json/list order is not guaranteed to be newest-last, so a
+    # bare pages[-1] sometimes lands on the conversation WebView instead).
+    remembered = _read_last_target()
+    if remembered:
+        for t in pages:
+            if t.get("id") == remembered:
+                return t
+    return pages[-1]
+
+
+def _read_last_target():
+    try:
+        with open(LAST_TARGET_FILE) as f:
+            return f.read().strip() or None
+    except OSError:
+        return None
+
+
+def _write_last_target(tid):
+    try:
+        os.makedirs(os.path.dirname(LAST_TARGET_FILE), exist_ok=True)
+        with open(LAST_TARGET_FILE, "w") as f:
+            f.write(tid or "")
+    except OSError:
+        pass
+
+
+def _ws_path(target):
+    return urllib.parse.urlparse(target["webSocketDebuggerUrl"]).path
+
+
+# --------------------------------------------------------------- ws + cdp --
+
+def _ws_connect(path, timeout=30):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    s.connect(_devtools_addr())
+    key = base64.b64encode(os.urandom(16)).decode("ascii")
+    s.sendall((
+        "GET %s HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n"
+        "Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\n"
+        "Sec-WebSocket-Version: 13\r\n\r\n" % (path, key)
+    ).encode("ascii"))
+    buf = b""
+    while b"\r\n\r\n" not in buf:
+        chunk = s.recv(4096)
+        if not chunk:
+            s.close()
+            raise RuntimeError("DevTools WebSocket handshake closed")
+        buf += chunk
+    head, _, rest = buf.partition(b"\r\n\r\n")
+    status = head.split(b"\r\n", 1)[0]
+    if b" 101 " not in status:
+        s.close()
+        raise RuntimeError("DevTools WebSocket handshake failed: %s"
+                           % status.decode("utf-8", "replace"))
+    return s, rest
+
+
+def _ws_send(s, text, opcode=0x1):
+    payload = text.encode("utf-8") if isinstance(text, str) else text
+    header = bytearray([0x80 | opcode])
+    mask = os.urandom(4)
+    n = len(payload)
+    if n < 126:
+        header.append(0x80 | n)
+    elif n < 65536:
+        header.append(0x80 | 126)
+        header += struct.pack(">H", n)
+    else:
+        header.append(0x80 | 127)
+        header += struct.pack(">Q", n)
+    header += mask
+    masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+    s.sendall(bytes(header) + masked)
+
+
+def _recv_exact(s, buf, n):
+    while len(buf) < n:
+        chunk = s.recv(65536)
+        if not chunk:
+            raise RuntimeError("DevTools WebSocket closed")
+        buf += chunk
+    return buf[:n], buf[n:]
+
+
+def _ws_recv(s, buf):
+    head, buf = _recv_exact(s, buf, 2)
+    opcode = head[0] & 0x0F
+    masked = head[1] & 0x80
+    ln = head[1] & 0x7F
+    if ln == 126:
+        ext, buf = _recv_exact(s, buf, 2)
+        ln = struct.unpack(">H", ext)[0]
+    elif ln == 127:
+        ext, buf = _recv_exact(s, buf, 8)
+        ln = struct.unpack(">Q", ext)[0]
+    mask = b""
+    if masked:
+        mask, buf = _recv_exact(s, buf, 4)
+    payload, buf = _recv_exact(s, buf, ln)
+    if masked:
+        payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+    return head[0] & 0x80, opcode, payload, buf
+
+
+def cdp_call(method, params=None, target_id=None, timeout=30):
+    """Run one CDP command against the selected page and return its result."""
+    target = _pick_target(target_id)
+    s, rest = _ws_connect(_ws_path(target), timeout)
+    try:
+        result, _ = _cdp_exec_once(s, rest, 1, method, params or {}, timeout)
+        return result
+    finally:
+        try:
+            s.close()
+        except Exception:
+            pass
+
+
+def _cdp_exec_once(s, buf, request_id, method, params, timeout):
+    """Send one CDP command on an open WebSocket, wait for its reply id."""
+    s.settimeout(timeout)
+    _ws_send(s, json.dumps({"id": request_id, "method": method, "params": params}))
+    while True:
+        fin, opcode, payload, buf = _ws_recv(s, buf)
+        if opcode == 0x9:                      # ping -> pong
+            _ws_send(s, payload, opcode=0xA)
+            continue
+        if opcode == 0x8:
+            raise RuntimeError("DevTools WebSocket closed by peer")
+        if opcode not in (0x1, 0x2):
+            continue
+        msg = payload
+        while not fin:
+            fin, op2, p2, buf = _ws_recv(s, buf)
+            msg += p2
+        try:
+            obj = json.loads(msg.decode("utf-8", "replace"))
+        except Exception:
+            continue
+        if obj.get("id") == request_id:
+            if "error" in obj:
+                raise RuntimeError("CDP error: %s"
+                                   % json.dumps(obj["error"], ensure_ascii=False))
+            return obj.get("result", {}), buf
+
+
+def cdp_batch_call(methods_params, target_id=None, timeout=30):
+    """Run multiple CDP commands on ONE WebSocket connection, return list of results.
+
+    methods_params: list of (method, params) tuples.  request ids are 1..N.
+    This avoids the per-command WebSocket handshake overhead inside a batch.
+    """
+    target = _pick_target(target_id)
+    s, rest = _ws_connect(_ws_path(target), timeout)
+    buf = rest
+    results = []
+    try:
+        for i, (method, params) in enumerate(methods_params):
+            res, buf = _cdp_exec_once(s, buf, i + 1, method, params, timeout)
+            results.append(res)
+        return results
+    finally:
+        try:
+            s.close()
+        except Exception:
+            pass
+
+
+def _eval(expression, target_id=None, await_promise=False):
+    res = cdp_call("Runtime.evaluate", {
+        "expression": expression,
+        "returnByValue": True,
+        "awaitPromise": bool(await_promise),
+    }, target_id)
+    inner = res.get("result", {})
+    if "exceptionDetails" in res:
+        raise RuntimeError("JS error: %s" % json.dumps(
+            res["exceptionDetails"], ensure_ascii=False))
+    return inner.get("value")
+
+# ------------------------------------------------------------------- tools --
+
+TOOLS = [
+    {
+        "name": "device_status",
+        "description": (
+            "Report whether Android Root and Shizuku are available on this phone, "
+            "including the Shizuku version. Call before run_command if you need to "
+            "know which backend will be used."
+        ),
+        "inputSchema": {"type": "object", "properties": {},
+                        "additionalProperties": False},
+    },
+    {
+        "name": "run_command",
+        "description": (
+            "Run a shell command on the Android host through the FreehandBox app. "
+            "backend 'auto' (default) prefers Root, then Shizuku; 'root' forces su; "
+            "'shizuku' forces Shizuku. Returns the backend used, exit code, stdout "
+            "and stderr."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "command": {"type": "string", "description": "Shell command to run."},
+                "backend": {"type": "string", "enum": ["auto", "root", "shizuku"],
+                            "description": "Privileged backend; default auto."},
+            },
+            "required": ["command"], "additionalProperties": False,
+        },
+    },
+    {
+        "name": "browser_open",
+        "description": (
+            "Open the in-app browser (optionally at a URL) and wait for its WebView "
+            "to become debuggable. Call this before browser_eval / browser_click / "
+            "browser_screenshot."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"url": {"type": "string",
+                                   "description": "URL to open; blank for a new tab."}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "browser_tabs",
+        "description": "List the debuggable in-app browser pages (id, title, url).",
+        "inputSchema": {"type": "object", "properties": {},
+                        "additionalProperties": False},
+    },
+    {
+        "name": "browser_navigate",
+        "description": "Navigate the selected (or newest) browser page to a URL.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "url": {"type": "string"},
+                "target": {"type": "string", "description": "Page id from browser_tabs."},
+            },
+            "required": ["url"], "additionalProperties": False,
+        },
+    },
+    {
+        "name": "browser_eval",
+        "description": (
+            "Evaluate JavaScript in the selected (or newest) browser page and return "
+            "its value. Example: 'document.title'."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "expression": {"type": "string"},
+                "target": {"type": "string"},
+                "await_promise": {"type": "boolean", "default": False},
+            },
+            "required": ["expression"], "additionalProperties": False,
+        },
+    },
+    {
+        "name": "browser_click",
+        "description": (
+            "Click the first element matching a CSS selector in the selected (or "
+            "newest) browser page."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "selector": {"type": "string"},
+                "target": {"type": "string"},
+            },
+            "required": ["selector"], "additionalProperties": False,
+        },
+    },
+    {
+        "name": "browser_screenshot",
+        "description": (
+            "Capture the selected (or newest) browser page as a PNG saved inside the "
+            "Linux userspace; returns the file path and byte size."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target": {"type": "string"},
+                "full_page": {"type": "boolean", "default": False},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "browser_batch",
+        "description": (
+            "Execute multiple browser_* tool calls in one pass, sharing the same "
+            "page context. Each operation is an object with 'name' (one of the "
+            "browser_* tool names) and 'arguments' (its parameter dict). The tools "
+            "run sequentially; browser_open will update the shared last-target so "
+            "that later tools automatically operate on the newly opened page."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "operations": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string",
+                                     "enum": ["browser_open", "browser_tabs",
+                                              "browser_eval", "browser_click",
+                                              "browser_screenshot", "browser_navigate",
+                                              "browser_fill", "browser_wait",
+                                              "browser_snapshot"]},
+                            "arguments": {"type": "object"}
+                        },
+                        "required": ["name", "arguments"]
+                    },
+                    "description": "List of browser tool calls to execute sequentially."
+                }
+            },
+            "additionalProperties": False
+        },
+    },
+    {
+        "name": "browser_snapshot",
+        "description": (
+            "Return a structured page snapshot (title, trimmed body text, and "
+            "interactive element summaries) for the LLM to understand the page "
+            "without a full screenshot. The snapshot uses the currently active "
+            "browser page (or the explicitly given target)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target": {"type": "string", "description": "Page id from browser_tabs; uses last-target if omitted."},
+                "max_text_chars": {"type": "integer", "default": 2000}
+            },
+            "additionalProperties": False
+        },
+    },
+    {
+        "name": "browser_fill",
+        "description": (
+            "Fill a form field identified by CSS selector with the given value. "
+            "The value is set and an input event is dispatched so the page registers "
+            "the change. The selector and value are required; target is optional."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "selector": {"type": "string"},
+                "value": {"type": "string"},
+                "target": {"type": "string"}
+            },
+            "required": ["selector", "value"], "additionalProperties": False,
+        },
+    },
+    {
+        "name": "browser_wait",
+        "description": (
+            "Wait for a CSS selector to appear or a JavaScript expression to be "
+            "truthy. Provide exactly one of 'selector' or 'expression'; timeout "
+            "is in seconds (default 15)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "selector": {"type": "string"},
+                "expression": {"type": "string"},
+                "target": {"type": "string"},
+                "timeout": {"type": "integer", "default": 15}
+            },
+            "additionalProperties": False
+        },
+    },
+    {
+        "name": "storage_status",
+        "description": (
+            "Report whether FreehandBox has Android's 'All files access' permission "
+            "and where exports go (Download/FreehandBox). Call this before exporting."
+        ),
+        "inputSchema": {"type": "object", "properties": {},
+                        "additionalProperties": False},
+    },
+    {
+        "name": "storage_open_settings",
+        "description": (
+            "Open Android's 'All files access' settings page for FreehandBox so the "
+            "user can grant the export permission. The user must toggle it; this tool "
+            "only navigates there."
+        ),
+        "inputSchema": {"type": "object", "properties": {},
+                        "additionalProperties": False},
+    },
+    {
+        "name": "file_export",
+        "description": (
+            "Export one file from Freehand's home (/root/...) to the phone's "
+            "Download/FreehandBox directory. Requires 'All files access'. Returns the "
+            "phone-visible target path. Paths outside /root are rejected."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Guest path, e.g. /root/report.md"},
+                "name": {"type": "string", "description": "Optional target filename."}
+            },
+            "required": ["path"], "additionalProperties": False
+        },
+    },
+    {
+        "name": "folder_export",
+        "description": (
+            "Export a folder from Freehand's home (/root/...) as a zip under "
+            "Download/FreehandBox/exports/. Requires 'All files access'. Returns the "
+            "phone-visible zip path."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Guest directory, e.g. /root/project"},
+                "zip_name": {"type": "string", "description": "Optional zip filename."}
+            },
+            "required": ["path"], "additionalProperties": False
+        },
+    },
+]
+
+
+def tool_browser_open(url):
+    before = set()
+    try:
+        before = {t.get("id") for t in _targets() if t.get("type") == "page"}
+    except Exception:
+        pass
+    r = call_app({"cmd": "browser_open", "url": url or ""})
+    if not r.get("ok"):
+        raise RuntimeError("browser_open failed: %s" % r.get("error"))
+    # Wait for the NEW WebView to register its DevTools target. Comparing ids
+    # (not just "any page exists") avoids returning before the browser tab is
+    # debuggable -- the conversation WebView is already a page.
+    for _ in range(30):
+        time.sleep(0.5)
+        try:
+            pages = [t for t in _targets() if t.get("type") == "page"]
+        except Exception:
+            continue
+        fresh = [t for t in pages if t.get("id") not in before]
+        if fresh:
+            tid = fresh[-1].get("id")
+            _write_last_target(tid)
+            # Wait for the document to finish loading so an immediate
+            # browser_eval does not race a blank page. URL alone is not enough:
+            # it is set before parsing finishes.
+            for _ in range(24):          # up to ~12s
+                try:
+                    if _eval("document.readyState", tid) == "complete":
+                        break
+                except Exception:
+                    pass
+                time.sleep(0.5)
+            info = next((t for t in _targets() if t.get("id") == tid), fresh[-1])
+            return {"ok": True, "url": info.get("url") or url or "",
+                    "target": tid, "title": info.get("title"),
+                    "tabs": len(pages)}
+    raise RuntimeError("browser opened but no new debuggable page appeared")
+
+
+def tool_browser_tabs():
+    pages = [t for t in _targets() if t.get("type") == "page"]
+    return {"tabs": [{"id": t.get("id"), "title": t.get("title"),
+                      "url": t.get("url")} for t in pages]}
+
+
+def tool_browser_navigate(url, target=None):
+    res = cdp_call("Page.navigate", {"url": url}, target)
+    return res
+
+
+def tool_browser_eval(expression, target=None, await_promise=False):
+    return {"value": _eval(expression, target, await_promise)}
+
+
+def tool_browser_click(selector, target=None):
+    js = ("(function(){var e=document.querySelector(%s);"
+          "if(!e)return 'not found';e.click();return 'clicked';})()"
+          % json.dumps(selector))
+    return {"result": _eval(js, target)}
+
+
+def tool_browser_screenshot(target=None, full_page=False):
+    res = cdp_call("Page.captureScreenshot",
+                   {"format": "png", "captureBeyondViewport": bool(full_page)},
+                   target, timeout=60)
+    data = base64.b64decode(res.get("data", ""))
+    os.makedirs(SHOT_DIR, exist_ok=True)
+    path = os.path.join(SHOT_DIR, "shot-%d.png" % int(time.time() * 1000))
+    with open(path, "wb") as f:
+        f.write(data)
+    return {"path": path, "bytes": len(data)}
+
+
+def tool_browser_batch(operations):
+    """Execute multiple browser_* tool calls in one pass, sharing page context.
+
+    Each operation is {"name": "browser_open"|"browser_eval"|"browser_click"|...
+     "arguments": {...}}. The tools run sequentially; browser_open updates the
+    shared last-target file so that later tools without an explicit target will
+    automatically operate on the newly opened page.
+
+    Consecutive CDP commands (navigate/eval/click/fill/screenshot) share a
+    single WebSocket connection to reduce per-command handshake overhead.
+    """
+    results = []
+    cdp_batch = []   # list of (method, params) for WebSocket batching
+    cdp_meta = []    # corresponding op info to map results back
+
+    def flush_cdp_batch():
+        nonlocal cdp_batch, cdp_meta
+        if not cdp_batch:
+            return
+        # Resolve target: prefer an explicit target from any op, else last-target.
+        target_id = None
+        for m in cdp_meta:
+            if m.get("target"):
+                target_id = m["target"]
+                break
+        if not target_id:
+            try:
+                with open(LAST_TARGET_FILE) as f:
+                    target_id = f.read().strip() or None
+            except OSError:
+                target_id = None
+        try:
+            batch_results = cdp_batch_call(cdp_batch, target_id)
+            for idx, res in enumerate(batch_results):
+                op = cdp_meta[idx]
+                name = op["name"]
+                if name == "browser_screenshot":
+                    data = base64.b64decode(res.get("data", ""))
+                    os.makedirs(SHOT_DIR, exist_ok=True)
+                    path = os.path.join(SHOT_DIR, "shot-%d.png" % int(time.time() * 1000))
+                    with open(path, "wb") as f:
+                        f.write(data)
+                    results.append({"path": path, "bytes": len(data)})
+                elif name == "browser_eval":
+                    inner = res.get("result", {})
+                    if "exceptionDetails" in res:
+                        results.append({"error": "JS error: %s" % json.dumps(
+                            res["exceptionDetails"], ensure_ascii=False)})
+                    else:
+                        results.append({"value": inner.get("value")})
+                elif name == "browser_click":
+                    inner = res.get("result", {})
+                    if "exceptionDetails" in res:
+                        results.append({"error": "JS error: %s" % json.dumps(
+                            res["exceptionDetails"], ensure_ascii=False)})
+                    else:
+                        results.append({"result": inner.get("value")})
+                elif name == "browser_fill":
+                    inner = res.get("result", {})
+                    if "exceptionDetails" in res:
+                        results.append({"error": "JS error: %s" % json.dumps(
+                            res["exceptionDetails"], ensure_ascii=False)})
+                    else:
+                        results.append({"result": inner.get("value")})
+                else:
+                    results.append(res)
+        except Exception as exc:
+            for m in cdp_meta:
+                results.append({"error": str(exc)})
+        cdp_batch = []
+        cdp_meta = []
+
+    for op in operations:
+        name = op.get("name", "")
+        args = op.get("arguments", {})
+
+        if name in ("browser_open", "browser_tabs"):
+            flush_cdp_batch()
+            try:
+                if name == "browser_open":
+                    out = tool_browser_open(args.get("url", ""))
+                else:
+                    out = tool_browser_tabs()
+                results.append(out)
+            except Exception as exc:
+                results.append({"error": str(exc)})
+            continue
+
+        # CDP commands: accumulate into a shared-WebSocket batch
+        if name == "browser_navigate":
+            cdp_batch.append(("Page.navigate", {"url": str(args.get("url", ""))}))
+        elif name == "browser_eval":
+            cdp_batch.append(("Runtime.evaluate", {
+                "expression": str(args.get("expression", "")),
+                "returnByValue": True,
+                "awaitPromise": bool(args.get("await_promise", False)),
+            }))
+        elif name == "browser_click":
+            js = ("(function(){var e=document.querySelector(%s);"
+                  "if(!e)return 'not found';e.click();return 'clicked';})()"
+                  % json.dumps(str(args.get("selector", ""))))
+            cdp_batch.append(("Runtime.evaluate", {
+                "expression": js, "returnByValue": True,
+            }))
+        elif name == "browser_fill":
+            js = ("(function(){var e=document.querySelector(%s);"
+                  "if(!e){return 'not found';}"
+                  "e.value=%s;"
+                  "e.dispatchEvent(new Event('input',{ bubbles: true }));"
+                  "return 'ok';"
+                  "})()" % (json.dumps(str(args.get("selector", ""))),
+                            json.dumps(str(args.get("value", "")))))
+            cdp_batch.append(("Runtime.evaluate", {
+                "expression": js, "returnByValue": True,
+            }))
+        elif name == "browser_screenshot":
+            cdp_batch.append(("Page.captureScreenshot",
+                {"format": "png", "captureBeyondViewport": bool(args.get("full_page", False))}))
+        else:
+            # Non-CDP-supported op (wait, snapshot, unknown): flush batch,
+            # then run through its normal tool path.
+            flush_cdp_batch()
+            try:
+                if name == "browser_wait":
+                    out = tool_browser_wait(args.get("selector"), args.get("expression"),
+                                            int(args.get("timeout", 15)), args.get("target"))
+                elif name == "browser_snapshot":
+                    out = tool_browser_snapshot(args.get("target"),
+                                                int(args.get("max_text_chars", 2000)))
+                else:
+                    raise RuntimeError("unknown browser tool: %s" % name)
+                results.append(out)
+            except Exception as exc:
+                results.append({"error": str(exc)})
+            continue
+
+        cdp_meta.append({"name": name, "target": args.get("target")})
+
+    flush_cdp_batch()
+    return {"results": results}
+
+
+def tool_browser_snapshot(target=None, max_text_chars=2000):
+    """Return a structured page snapshot for the LLM.
+
+    Returns: {"title": "...", "text": "...", "elements": [...]} where elements
+    are dicts with "tag", "text" (if any), "href"/"src", and "role" (button/link).
+    """
+    tid = target
+    if not tid:
+        # read shared last-target
+        try:
+            with open(LAST_TARGET_FILE) as f:
+                tid = f.read().strip() or None
+        except OSError:
+            tid = None
+
+    # Evaluate title
+    try:
+        title = _eval("document.title", tid) or ""
+    except Exception:
+        title = ""
+
+    # Evaluate body text (trimmed)
+    try:
+        raw = _eval("document.body.innerText", tid) or ""
+        # Collapse whitespace and truncate
+        text = " ".join(raw.split())[:max_text_chars]
+    except Exception:
+        text = ""
+
+    # Collect interactive elements (links and buttons)
+    try:
+        elems = _eval(
+            "(function(){"
+            "var els = document.querySelectorAll('a, button');"
+            "return Array.from(els).map(e => {"
+            "  var r = { tag: e.tagName.toLowerCase() };"
+            "  if (e.hasAttribute('href')) r.href = e.getAttribute('href');"
+            "  if (e.hasAttribute('onclick')) r.onclick = e.getAttribute('onclick');"
+            "  var t = e.innerText || e.textContent;"
+            "  if (t.trim()) r.text = t.trim();"
+            "  return r;"
+            "});"
+            "})()", target)
+        elements = elems if isinstance(elems, list) else []
+        # Deduplicate by tag+href (links) or tag+text (buttons)
+        seen = set()
+        deduped = []
+        for e in elements:
+            key = (e.get("tag", ""), e.get("href") or e.get("text") or "")
+            if key not in seen:
+                seen.add(key)
+                deduped.append(e)
+        elements = deduped
+    except Exception:
+        elements = []
+
+    return {"title": title, "text": text, "elements": elements}
+
+
+def tool_browser_fill(selector, value, target=None):
+    """Fill a form field identified by CSS selector with the given value.
+
+    The value is set and an input event is dispatched so that the page
+    registers the change. If the selector does not match anything the
+    function returns {"error": "not found"}.
+    """
+    tid = target
+    if not tid:
+        try:
+            with open(LAST_TARGET_FILE) as f:
+                tid = f.read().strip() or None
+        except OSError:
+            tid = None
+
+    js = (
+        "(function(){"
+        "var e=document.querySelector(%s);"
+        "if(!e){return 'not found';}"
+        "e.value=%s;"
+        "e.dispatchEvent(new Event('input',{ bubbles: true }));"
+        "return 'ok';"
+        "})()"
+    ) % (json.dumps(selector), json.dumps(value))
+    try:
+        return {"result": _eval(js, tid)}
+    except Exception as exc:
+        return {"error": str(exc)}
+
+
+def tool_browser_wait(selector=None, expression=None, timeout=15, target=None):
+    """Wait for a CSS selector to appear or a JavaScript expression to be truthy.
+
+    Exactly one of selector or expression must be provided.  timeout is
+    seconds before giving up.  Returns {"ok": true} on success or
+    {"error": "timeout"} if the condition was not met in time.
+    """
+    if (selector and expression) or (not selector and not expression):
+        return {"error": "provide exactly one of selector or expression"}
+    if not target:
+        try:
+            with open(LAST_TARGET_FILE) as f:
+                target = f.read().strip() or None
+        except OSError:
+            target = None
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if selector:
+            try:
+                _eval("document.querySelector(%s)" % json.dumps(selector), target)
+                return {"ok": True}
+            except Exception:
+                pass
+        else:
+            try:
+                val = _eval(expression, target)
+                if val:
+                    return {"ok": True}
+            except Exception:
+                pass
+        time.sleep(0.5)
+    return {"error": "timeout"}
+
+
+# ----------------------------------------------------------- storage export --
+
+def tool_storage_status():
+    return call_app({"cmd": "storage_status"})
+
+
+def tool_storage_open_settings():
+    return call_app({"cmd": "storage_open_settings"})
+
+
+def tool_file_export(path, name=None):
+    return call_app({"cmd": "file_export", "path": path, "name": name or ""})
+
+
+def tool_folder_export(path, zip_name=None):
+    return call_app({"cmd": "folder_export", "path": path, "zip_name": zip_name or ""})
+
+
+def _dispatch_storage(name, args):
+    if name == "storage_status":
+        return tool_storage_status()
+    if name == "storage_open_settings":
+        return tool_storage_open_settings()
+    if name == "file_export":
+        return tool_file_export(str(args.get("path", "")), args.get("name"))
+    if name == "folder_export":
+        return tool_folder_export(str(args.get("path", "")), args.get("zip_name"))
+    raise RuntimeError("unknown storage tool: %s" % name)
+
+
+def _dispatch_browser(name, args):
+    if name == "browser_open":
+        return tool_browser_open(args.get("url", ""))
+    if name == "browser_tabs":
+        return tool_browser_tabs()
+    if name == "browser_navigate":
+        return tool_browser_navigate(str(args.get("url", "")), args.get("target"))
+    if name == "browser_eval":
+        return tool_browser_eval(str(args.get("expression", "")),
+                                 args.get("target"),
+                                 bool(args.get("await_promise", False)))
+    if name == "browser_click":
+        return tool_browser_click(str(args.get("selector", "")), args.get("target"))
+    if name == "browser_screenshot":
+        return tool_browser_screenshot(args.get("target"),
+                                       bool(args.get("full_page", False)))
+    if name == "browser_batch":
+        return tool_browser_batch(args.get("operations", []))
+    if name == "browser_snapshot":
+        return tool_browser_snapshot(args.get("target"),
+                                     int(args.get("max_text_chars", 2000)))
+    if name == "browser_fill":
+        return tool_browser_fill(str(args.get("selector", "")),
+                                 str(args.get("value", "")),
+                                 args.get("target"))
+    if name == "browser_wait":
+        return tool_browser_wait(args.get("selector"),
+                                 args.get("expression"),
+                                 int(args.get("timeout", 15)),
+                                 args.get("target"))
+    raise RuntimeError("unknown browser tool: %s" % name)
+
+# --------------------------------------------------------------- MCP loop --
+
+def handle(msg):
+    method = msg.get("method")
+    mid = msg.get("id")
+
+    if method == "initialize":
+        return {"jsonrpc": "2.0", "id": mid, "result": {
+            "protocolVersion": PROTOCOL,
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "freehandbox", "version": "1.1"},
+        }}
+    if method in ("notifications/initialized", "notifications/cancelled"):
+        return None
+    if method == "ping":
+        return {"jsonrpc": "2.0", "id": mid, "result": {}}
+    if method == "tools/list":
+        return {"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}}
+    if method == "tools/call":
+        params = msg.get("params") or {}
+        name = params.get("name")
+        args = params.get("arguments") or {}
+        try:
+            if name == "device_status":
+                out = call_app({"cmd": "status"})
+            elif name == "run_command":
+                out = call_app({"cmd": "run", "command": str(args.get("command", "")),
+                                "backend": str(args.get("backend", "auto"))})
+            elif isinstance(name, str) and name.startswith("browser_"):
+                out = _dispatch_browser(name, args)
+            elif name in ("storage_status", "storage_open_settings",
+                          "file_export", "folder_export"):
+                out = _dispatch_storage(name, args)
+            else:
+                return {"jsonrpc": "2.0", "id": mid,
+                        "error": {"code": -32602,
+                                  "message": "unknown tool: %s" % name}}
+        except Exception as exc:
+            return {"jsonrpc": "2.0", "id": mid, "result": {
+                "content": [{"type": "text", "text": "error: %s" % exc}],
+                "isError": True}}
+        return {"jsonrpc": "2.0", "id": mid, "result": {
+            "content": [{"type": "text",
+                         "text": json.dumps(out, ensure_ascii=False, indent=2)}]}}
+
+    if mid is not None:
+        return {"jsonrpc": "2.0", "id": mid,
+                "error": {"code": -32601,
+                          "message": "method not found: %s" % method}}
+    return None
+
+
+def main():
+    for raw in sys.stdin:
+        raw = raw.strip()
+        if not raw:
+            continue
+        try:
+            msg = json.loads(raw)
+        except Exception:
+            continue
+        try:
+            reply = handle(msg)
+        except Exception as exc:
+            reply = {"jsonrpc": "2.0", "id": msg.get("id"),
+                     "error": {"code": -32603, "message": str(exc)}}
+        if reply is not None:
+            sys.stdout.write(json.dumps(reply, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.msr.freehandbox"
+    android:versionCode="47"
+    android:versionName="0.1.47">
+
+    <!-- targetSdk 28 is deliberate: Android 10+ forbids executing binaries from
+         the app's writable data directory (W^X policy) when targetSdk >= 29.
+         proot and its guest shell both live in filesDir, so like Termux we keep
+         targetSdk 28 to keep exec permission. Side-loaded distribution only. -->
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Required to call startForeground() on API 34+ hosts even with targetSdk 28;
+         harmless on older ones. The service keeps the proot+python server alive when
+         the UI is backgrounded, so relaunch reuses a live server instead of rebooting. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- The server process must keep answering (agent turns, browser automation)
+         while the screen is off; a partial wake lock held by the service does that. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Lets FreehandBox talk to Shizuku's manager once the user authorizes it.
+         This is the normal Shizuku client permission; it grants nothing by itself. -->
+    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
+    <!-- Allows writing to shared storage after the user grants "All files access"
+         (Android 11+ MANAGE_EXTERNAL_STORAGE). We keep targetSdk 28 so the proot’s
+         exec bit stays active; at runtime we request this and ask the user to enable it
+         in system settings. -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <!-- Legacy shared-storage write for Android 10 and below, where MANAGE_EXTERNAL_STORAGE
+         does not exist; ignored on Android 11+. -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
+
+    <application
+        android:label="FreehandBox"
+        android:icon="@mipmap/ic_launcher"
+        android:theme="@style/AppTheme"
+        android:allowBackup="false"
+        android:usesCleartextTraffic="true">
+
+        <!-- Shizuku client integration. The provider is how the Shizuku manager
+             hands the privileged binder to this app; the meta-data marks us as a
+             V3 client. Authority must be <applicationId>.shizuku. The permission
+             is Android's standard "interact across users" that Shizuku's own
+             client provider requires; it grants no privilege by itself. -->
+        <meta-data
+            android:name="moe.shizuku.client.V3_SUPPORT"
+            android:value="true" />
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="com.msr.freehandbox.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- The in-app browser the conversation opens external links in: multi-tab
+             WebView with its own back stack. exported=false: only this app starts it. -->
+        <activity
+            android:name=".BrowserActivity"
+            android:exported="false"
+            android:theme="@style/AppTheme"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
+
+        <!-- Owns the proot+freehand server so it survives the UI being backgrounded or
+             swiped away; the Activity only observes it. exported=false: no other app may
+             start it. -->
+        <service
+            android:name=".ServerService"
+            android:exported="false" />
+
+        <!-- Freehand's accessibility service. The user enables it in system
+             settings; this manifest declaration is what makes it appear there
+             as an option. The service itself is a deliberately inert shell
+             (no events, no content access, no actions). exported=true is the
+             standard for accessibility services; the system itself binds to
+             it, and android:permission keeps any other app from doing so. -->
+        <service
+            android:name=".FreehandAccessibilityService"
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <!-- Privilege status page: three dark cards showing real Root / Shizuku /
+             accessibility state, with buttons that request or open the relevant
+             authorization. exported=false: only this app starts it. -->
+        <activity
+            android:name=".PrivilegeActivity"
+            android:exported="false"
+            android:theme="@style/AppTheme"
+            android:windowSoftInputMode="adjustResize" />
+    </application>
+</manifest>

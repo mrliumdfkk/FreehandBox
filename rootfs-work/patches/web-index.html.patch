@@ -1,0 +1,19 @@
+--- a/web/index.html
++++ b/web/index.html
+@@ -80,6 +80,16 @@
+         <h1 id="title" title="Rename (Enter or F2)" tabindex="0">New conversation</h1>
+       </div>
+       <div class="head-tools">
++        <!-- FreehandBox-only entries: the in-app browser and the privilege status
++             page. They live here, inside the web top bar, so they render through
++             the exact same .icon style as the neighbouring buttons (28px box,
++             16px glyph, muted colour) instead of floating as native buttons over
++             the WebView. On click they call into the Android bridge set up by
++             MainActivity; on desktop/other the guards in app.js hide them. -->
++        <button id="browser-btn" class="icon" type="button" title="Open browser"
++                aria-label="Open browser" hidden></button>
++        <button id="privilege-btn" class="icon" type="button" title="Privileges"
++                aria-label="Privileges" hidden></button>
+         <button id="more" class="icon" type="button" title="Session menu" aria-label="Session menu"
+                 aria-haspopup="menu" disabled></button>
+       </div>

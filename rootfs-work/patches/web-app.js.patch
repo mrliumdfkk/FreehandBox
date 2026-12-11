@@ -1,0 +1,400 @@
+--- a/web/app.js
++++ b/web/app.js
+@@ -47,6 +47,8 @@
+   prompt: "M5 7.5l4.5 4.5L5 16.5M12 17h7", columns: "M4 5h16v14H4zM12 5v14",
+   wrap: "M4 6h16M4 12h12.5a3 3 0 0 1 0 6H13M15 16l-2 2 2 2M4 18h5",
+   checkCircle: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 12.5l2.5 2.5 4.5-5",
++  // FreehandBox-only: the privilege status entry. Same weight as the rest.
++  shield: "M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z",
+ };
+ const icon = (name) => {
+   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+@@ -81,6 +83,30 @@
+   svg.prepend(defs);
+   return svg;
+ };
++// Touch ripple: a soft disc that expands from the touch point in the theme's press colour. Replaces Android
++// WebView's built-in tap highlight, which is a flat square whose colour follows the system theme (a cyan block
++// here) and reads as a glitch on a tap. Drawn on pointerdown over any control (buttons, selects, role="button"),
++// as a body child, so it changes no layout and clips on nothing; a pointer that is not a touch (a mouse) does
++// not raise the IME nor paint the system square, and keeps its hover/active styles, so it needs no ripple.
++// Respects prefers-reduced-motion, as activityGlyph above does.
++const ripple = (event) => {
++  const target = event.target.closest?.('button, select, [role="button"]');
++  if (!target || target.disabled || event.pointerType !== "touch") return;
++  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
++  const rect = target.getBoundingClientRect();
++  const x = event.clientX, y = event.clientY;
++  // the disc has to reach the farthest corner of the control from where the finger landed
++  const dx = Math.max(rect.left - x, x - rect.right, 0), dy = Math.max(rect.top - y, y - rect.bottom, 0);
++  const radius = Math.max(Math.hypot(dx, dy), 24);
++  const disc = el("div", "ripple");
++  disc.style.left = `${x}px`;
++  disc.style.top = `${y}px`;
++  disc.style.width = disc.style.height = `${radius * 2}px`;
++  document.body.append(disc);
++  disc.addEventListener("animationend", () => disc.remove());
++};
++// a pointerdown, not click: the disc must begin where the finger went down, and capture nothing
++document.addEventListener("pointerdown", ripple, { passive: true });
+ const desktop = window.freehandDesktop || null;
+ const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
+ const view = {
+@@ -371,14 +397,20 @@
+   if (again) again.classList.remove("open");
+ }
+ 
+-function watchMenu(pop, anchor) {
++function watchMenu(pop, anchor, onResize) {
+   const away = (event) => {
+     const trigger = event.target.closest?.("[data-menu]");
+     if (pop.contains(event.target) || anchor.contains(event.target) || (trigger && sameMenu(trigger))) return;
+     closeMenus();
+   };
+   const resized = () => {
+-    if (pop.contains(document.activeElement)) leaveMenu(); else closeMenus();
++    if (pop.contains(document.activeElement)) {
++      // Focus inside the pop: a pop that carries its own text field (the model picker's search) sees
++      // the IME opening/closing as a window resize. Closing on that was the "picker flashes shut the
++      // moment the keyboard appears" bug. When the caller gives onResize, keep the panel and just
++      // re-anchor it above the keyboard; otherwise (a plain menu) leave as before.
++      if (onResize) onResize(); else leaveMenu();
++    } else closeMenus();
+   };
+   pop._cleanup = () => {
+     document.removeEventListener("pointerdown", away, true);
+@@ -396,6 +428,21 @@
+   pop.style.transformOrigin = `${Math.round(x)}px ${below ? "top" : "bottom"}`;
+ }
+ 
++// A menu opens with focus on the panel itself (a div), not a text field, so no IME appears on a phone.
++// Typing therefore lands on the panel: forward it to the panel's search box so type-to-filter still works,
++// and the IME opens only then, once, because the user means to type.
++function typeAhead(pop, search, redraw) {
++  pop.addEventListener("keydown", (event) => {
++    if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
++    if (event.key === "Backspace" || event.key === "Delete") search.value = search.value.slice(0, -1);
++    else if (event.key.length === 1) search.value += event.key;
++    else return;
++    search.focus({ preventScroll: true });
++    redraw();
++    event.preventDefault();
++  });
++}
++
+ function popMenu(anchor, rows, cls = "") {
+   if (toggleMenuClosed(anchor)) return;
+   closeMenus();
+@@ -451,6 +498,48 @@
+   return pop;
+ }
+ 
++  // Settings list controls use the same in-page menu everywhere: Android
++  // WebView draws native <select> options and new <dialog>s as system popups.
++  const choiceSelectNode = (node, options, value, change) => {
++    node.type = "button";
++    node.setAttribute("aria-haspopup", "listbox");
++    node.setAttribute("aria-expanded", "false");
++    let current = value;
++    const label = () => options.find(([v, text]) => v === current)?.[1] || String(current);
++    node.textContent = label();
++    node.addEventListener("click", () => {
++      settingsChoiceMenu(node, options.map(([v, text]) => [
++        el("span", "menu-label", text), () => {
++          if (v === current) return;
++          current = v;
++          node.textContent = label();
++          change?.(current);
++        }, v === current ? "on" : "",
++      ]));
++    });
++    return node;
++  };
++  const settingsSelect = (options, value, change) =>
++    choiceSelectNode(el("button", "settings-choice"), options, value, change);
++  // A modal <dialog> is in the browser's top layer, so a menu appended to
++  // document.body would be hidden behind it. Reposition the normal menu in
++  // the settings dialog's own coordinate system, where it stays tappable.
++  const settingsChoiceMenu = (anchor, rows) => {
++    const pop = popMenu(anchor, rows, "settings-choice-menu");
++    const box = anchor.closest("dialog");
++    if (!box) return;
++    box.append(pop);
++    pop.style.position = "absolute";
++    const a = anchor.getBoundingClientRect(), b = box.getBoundingClientRect();
++    const left = Math.min(Math.max(a.left - b.left, 8), b.width - pop.offsetWidth - 8);
++    const below = a.bottom - b.top + 6 + pop.offsetHeight < b.height - 8;
++    pop.style.left = `${left}px`;
++    pop.style.top = `${below ? a.bottom - b.top + 6 : Math.max(a.top - b.top - pop.offsetHeight - 6, 8)}px`;
++    growFrom(pop, a, a.left, below);
++  };
++  window.freehandPopMenu = settingsChoiceMenu;
++  window.freehandCloseMenus = closeMenus;
++
+ // ---- dialogs ------------------------------------------------------------------------------------------------------
+ const dialog = $("dialog");
+ let dialogResolve = null;
+@@ -3274,21 +3363,26 @@
+   pop.append(list, add);
+   draw();
+   document.body.append(pop);
+-  const box = anchor.getBoundingClientRect();
+-  const chrome = pop.offsetHeight - list.offsetHeight;
+-  const want = Math.min(list.scrollHeight, 320);
+-  const roomBelow = innerHeight - box.bottom - 16, roomAbove = box.top - 16;
+-  // below the chip, as its chevron says, over the composer, when a fair part of the list fits there: above, it
+-  // would cover the page's title
+-  const below = roomBelow >= Math.min(want + chrome, 260) || roomBelow >= roomAbove;
+-  list.style.maxHeight = `${Math.max(96, Math.min(want, (below ? roomBelow : roomAbove) - chrome))}px`;
+-  const left = Math.min(Math.max(box.left + box.width / 2 - pop.offsetWidth / 2, 8), innerWidth - pop.offsetWidth - 8);
+-  pop.style.left = `${left}px`;
+-  pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, 8)}px`;
+-  growFrom(pop, box, left, below);
++  const place = () => {
++    const box = anchor.getBoundingClientRect();
++    const chrome = pop.offsetHeight - list.offsetHeight;
++    const want = Math.min(list.scrollHeight, 320);
++    const roomBelow = innerHeight - box.bottom - 16, roomAbove = box.top - 16;
++    // below the chip, as its chevron says, over the composer, when a fair part of the list fits there: above, it
++    // would cover the page's title
++    const below = roomBelow >= Math.min(want + chrome, 260) || roomBelow >= roomAbove;
++    list.style.maxHeight = `${Math.max(96, Math.min(want, (below ? roomBelow : roomAbove) - chrome))}px`;
++    const left = Math.min(Math.max(box.left + box.width / 2 - pop.offsetWidth / 2, 8), innerWidth - pop.offsetWidth - 8);
++    pop.style.left = `${left}px`;
++    pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, 8)}px`;
++    growFrom(pop, box, left, below);
++  };
++  place();
+   mark();
+-  (searchable ? search : pop).focus({ preventScroll: true });
+-  watchMenu(pop, anchor);
++  // Focus the panel, not the search box: opening a picker must not raise the IME (see typeAhead).
++  pop.focus({ preventScroll: true });
++  if (searchable) typeAhead(pop, search, draw);
++  watchMenu(pop, anchor, place);
+   return pop;
+ }
+ 
+@@ -4366,6 +4460,10 @@
+   const pop = el("div", "pop models");
+   pop.setAttribute("role", "dialog");
+   pop.setAttribute("aria-label", "Model and reasoning effort");
++  // Focusable without being an input: the panel takes keyboard focus on open so arrows/Enter work,
++  // but focusing a div does not raise the IME (focusing the search input did, which flashed the
++  // keyboard up and back down on every model switch).
++  pop.tabIndex = -1;
+   const search = el("input");
+   search.type = "search";
+   search.placeholder = "Search models";
+@@ -4399,7 +4497,8 @@
+     // back to the row that was clicked, not to another connection's row that lists the same model id
+     at = shown.findIndex((row) => row.name === name && row.connection === connection);
+     mark();
+-    search.focus();
++    // keep keyboard focus in the panel without opening the IME; tapping the search box still works
++    pop.focus();
+   };
+   // A connection's models with its favorites first, then the ones it used last, then the rest in listed order.
+   const ordered = (connection, available) => {
+@@ -4546,7 +4645,7 @@
+     mark();
+   };
+   search.addEventListener("input", draw);
+-  search.addEventListener("keydown", (event) => {
++  pop.addEventListener("keydown", (event) => {
+     if (event.isComposing) return;
+     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+       event.preventDefault();
+@@ -4565,6 +4664,7 @@
+       if (shown[at] && button?.querySelector(".star")) toggleFavorite(shown[at].name, shown[at].connection);
+     }
+   });
++  typeAhead(pop, search, draw);
+   const efforts = el("div", "efforts");
+   efforts.append(el("span", "sub", "Reasoning effort"));
+   {
+@@ -4606,8 +4706,8 @@
+   draw();
+   document.body.append(pop);
+   place();
+-  search.focus({ preventScroll: true });
+-  watchMenu(pop, anchor);
++  pop.focus({ preventScroll: true });
++  watchMenu(pop, anchor, place);
+   prefetchModels().then(() => { if (pop.isConnected) { draw(); place(); } });
+   if (!view.session) {
+     // The other saved connections' models, one request per connection so a slow one does not hold the others
+@@ -5323,8 +5423,24 @@
+     const nav = el("nav");
+     nav.setAttribute("aria-label", "Settings sections");
+     nav.append(el("div", "settings-caption", "Settings"));
+-    const select = el("select", "settings-select");
+-    select.setAttribute("aria-label", "Settings section");
++    // On a phone this dialog shows a section picker instead of the desktop
++    // sidebar. It used to be a native <select>, whose option menu the browser
++    // draws with the platform's light theme -- a bright white menu floating
++    // over this dark dialog. So the visible control is now a button that opens
++    // a popover; the <select> stays only as a hidden holder of the current
++    // value and the source of the options, so the rest of the page can keep
++    // reading and setting it exactly as before.
++    // The <select> is only a hidden holder of the current value and options, so
++    // it gets its own class that stays display:none at every width -- it must
++    // never inherit the trigger's responsive .settings-select styling.
++    const select = el("select", "settings-select-holder");
++    select.setAttribute("aria-hidden", "true");
++    select.tabIndex = -1;
++    const sectionTrigger = el("button", "settings-select");
++    sectionTrigger.type = "button";
++    sectionTrigger.setAttribute("aria-label", "Settings sections");
++    sectionTrigger.setAttribute("aria-haspopup", "listbox");
++    sectionTrigger.setAttribute("aria-expanded", "false");
+     const page = el("div", "settings-page");
+     const head = el("header", "page-head");
+     const pane = el("div", "pane");
+@@ -5428,16 +5544,11 @@
+           row.classList.add(`${cls}-setting`);
+           pane.append(row);
+           if (supported && progressSession && progressSession === view.session) {
+-            const scope = el("select");
+-            for (const [value, label] of [["current", "This conversation and new ones"],
+-              ["defaults", "New conversations"]]) {
+-              const option = el("option", "", label);
+-              option.value = value;
+-              scope.append(option);
+-            }
+-            scope.value = communicationScopes[key];
+-            scope.setAttribute("aria-label", words.apply);
+-            scope.addEventListener("change", () => { communicationScopes[key] = scope.value; draw(); });
++            const scope = settingsSelect([["current", "当前会话及新会话"],
++              ["defaults", "新会话"]], communicationScopes[key], (value) => {
++              communicationScopes[key] = value;
++              draw();
++            });
+             const scopeCard = card(words.apply, "", scope);
+             scopeCard.classList.add(`${cls}-scope`);
+             pane.append(scopeCard);
+@@ -5463,16 +5574,10 @@
+           restart: "Restart the local service to use next-question suggestions. Reloading the window only refreshes "
+             + "the interface.",
+         });
+-        const editors = el("select");
+-        for (const [value, name] of [["code", "VS Code"], ["cursor", "Cursor"], ["windsurf", "Windsurf"],
+-          ["zed", "Zed"]]) {
+-          const option = el("option", "", name);
+-          option.value = value;
+-          editors.append(option);
+-        }
+-        editors.value = recall("freehand.editor", "code");
++        const editors = settingsSelect([["code", "VS Code"], ["cursor", "Cursor"],
++          ["windsurf", "Windsurf"], ["zed", "Zed"]], recall("freehand.editor", "code"),
++        (value) => keep("freehand.editor", value));
+         editors.setAttribute("aria-label", "Open files in");
+-        editors.addEventListener("change", () => keep("freehand.editor", editors.value));
+         pane.append(card("Open files in", "The editor that Open in editor uses", editors));
+         pane.append(el("h3", "", "Notifications"));
+         const blocked = "Notifications are blocked for this page: allow them in the browser's settings for this "
+@@ -5623,6 +5728,7 @@
+       head.replaceChildren(el("h2", "", title));
+       if (detail) head.append(el("p", "", detail));
+       select.value = tab;
++      sectionTrigger.replaceChildren(el("span", "", title));
+       nav.querySelectorAll("button").forEach((b) => {
+         b.classList.toggle("on", b.dataset.tab === tab);
+         if (b.dataset.tab === tab) b.setAttribute("aria-current", "page");
+@@ -5660,9 +5766,68 @@
+       option.value = id;
+       select.append(option);
+     }
++    // The section picker: a button that opens a popover of the same options the
++    // hidden <select> holds. On the Popover API the menu joins the browser's top
++    // layer, so it draws above this modal dialog (a plain fixed menu would sit
++    // underneath and be inert) and it is painted with the app's own dark
++    // palette, not the platform's light one the old <select> menu used.
++    sectionTrigger.dataset.menu = "settings-sections";
++    const openSections = () => {
++      if (toggleMenuClosed(sectionTrigger)) return;
++      closeMenus();
++      view.menuFrom = sectionTrigger;
++      sectionTrigger.setAttribute("aria-expanded", "true");
++      sectionTrigger.classList.add("open");
++
++      // Keep the menu inside the modal dialog instead of using the Popover API.
++      // Android WebView's modal/top-layer hit testing treated a top-layer popover
++      // as an outside touch, closing it before its rows could receive click.
++      // This local backdrop makes the interaction explicit: backdrop closes,
++      // menu rows remain above it and receive the touch.
++      const backdrop = el("div", "sections-backdrop");
++      backdrop.setAttribute("aria-hidden", "true");
++      backdrop.addEventListener("click", () => closeMenus());
++      const pop = el("div", "pop sections-menu");
++      pop.setAttribute("role", "listbox");
++      pop.setAttribute("aria-label", "Settings sections");
++      pop.tabIndex = -1;
++      for (const [id, label] of TABS) {
++        const row = el("button", id === tab ? "on" : "");
++        row.type = "button";
++        row.setAttribute("role", "option");
++        row.setAttribute("aria-selected", String(id === tab));
++        row.append(el("span", "menu-label", label));
++        if (id === tab) row.append(icon("check"));
++        row.addEventListener("click", (event) => {
++          event.stopPropagation();
++          closeMenus();
++          if (id !== tab) { tab = id; confirming = null; page.scrollTop = 0; draw(); }
++        });
++        pop.append(row);
++      }
++      // The backdrop and menu live in the dialog's own stacking context. The
++      // backdrop fills it; the menu is positioned from the trigger and is above
++      // the backdrop, so it stays interactive without browser top-layer quirks.
++      // closeMenus() calls _cleanup before removing every .pop. Remove the
++      // sibling backdrop there as well so no invisible touch-blocker remains.
++      pop._cleanup = () => backdrop.remove();
++      box.append(backdrop, pop);
++      const boxRect = sectionTrigger.getBoundingClientRect();
++      const dialogRect = box.getBoundingClientRect();
++      const below = boxRect.bottom + 6 + pop.offsetHeight < dialogRect.bottom - 8;
++      const left = Math.min(Math.max(boxRect.left - dialogRect.left, 8),
++        dialogRect.width - pop.offsetWidth - 8);
++      pop.style.left = `${left}px`;
++      pop.style.top = `${below ? boxRect.bottom - dialogRect.top + 6
++        : Math.max(boxRect.top - dialogRect.top - pop.offsetHeight - 6, 8)}px`;
++      growFrom(pop, boxRect, boxRect.left, below);
++      pop.classList.add("open");
++      pop.focus({ preventScroll: true });
++    };
++    sectionTrigger.addEventListener("click", openSections);
+     select.addEventListener("change", () => { tab = select.value; confirming = null; page.scrollTop = 0; draw(); });
+     shell.append(nav, page);
+-    box.append(select, shell, close);
++    box.append(sectionTrigger, select, shell, close);
+     draw();
+     const load = async () => {
+       loadError = null;
+@@ -5693,6 +5858,26 @@
+ $("menu").append(icon("menu"));
+ $("more").append(icon("moreVertical"));
+ $("attach").append(icon("plus"));
++// FreehandBox-only top-bar entries. window.Android is the @JavascriptInterface
++// object MainActivity injects into this WebView; it only exists inside the app,
++// so on desktop or a plain browser these buttons stay hidden and the top bar is
++// unchanged. When present we reveal them, hang the globe / shield glyph through
++// the same icon() helper as every other button (identical 28px box, 16px stroke,
++// muted colour), and forward taps to the native side to open BrowserActivity /
++// PrivilegeActivity.
++if (window.Android) {
++  const browserBtn = $("browser-btn"), privilegeBtn = $("privilege-btn");
++  if (browserBtn) {
++    browserBtn.append(icon("globe"));
++    browserBtn.hidden = false;
++    browserBtn.addEventListener("click", () => { try { window.Android.openBrowser(); } catch (e) {} });
++  }
++  if (privilegeBtn) {
++    privilegeBtn.append(icon("shield"));
++    privilegeBtn.hidden = false;
++    privilegeBtn.addEventListener("click", () => { try { window.Android.openPrivileges(); } catch (e) {} });
++  }
++}
+ $("new").prepend(icon("plus"));
+ $("add-project").append(icon("plus"));
+ $("new-conversation").append(icon("plus"));

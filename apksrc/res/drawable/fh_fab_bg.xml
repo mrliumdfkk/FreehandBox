@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Round translucent dark disc behind the conversation's browser entry button. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="#CC141417" />
+    <stroke android:width="1dp" android:color="#3A3A40" />
+</shape>

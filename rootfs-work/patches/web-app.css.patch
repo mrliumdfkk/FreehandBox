@@ -1,0 +1,68 @@
+--- a/web/app.css
++++ b/web/app.css
+@@ -61,11 +61,26 @@
+ select { -webkit-appearance: none; appearance: none; cursor: pointer; background-repeat: no-repeat;
+          background-position: right 9px center; background-size: 12px 12px; background-image: var(--chevron); }
+ select:focus-visible { outline: none; border-color: var(--muted); box-shadow: var(--ring); }
++.settings-choice { -webkit-appearance: none; appearance: none; cursor: pointer; position: relative;
++  min-width: 92px; padding: 6px 30px 6px 10px; text-align: left; background: var(--fill);
++  color: var(--ink); border: 1px solid transparent; border-radius: 7px;
++  background-image: var(--chevron); background-repeat: no-repeat;
++  background-position: right 9px center; background-size: 12px 12px; }
++.settings-choice:focus-visible { outline: none; border-color: var(--muted); box-shadow: var(--ring); }
+ [hidden] { display: none !important; }
+ html, body { height: 100%; margin: 0; }
+ body { background: var(--bg); color: var(--ink); font: 14px/1.55 var(--sans); -webkit-font-smoothing: antialiased; }
+ button, select, textarea, input { font: inherit; color: inherit; }
+-button { cursor: pointer; background: none; border: 0; padding: 0; }
++/* Touch feedback: Android WebView's built-in tap highlight is a flat square whose colour follows the system
++   theme (here a cyan block), which reads as a glitch. Turn it off and draw our own ripple -- a soft disc that
++   expands from the touch point in the theme's press colour -- so a tap on any control gives a deliberate
++   response. ripple() in app.js appends a fixed-position disc to the body at the touch point and scales it out
++   to the button's farthest corner; it is a body child, so it changes no button's layout or stacking. */
++button { cursor: pointer; background: none; border: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
++.ripple { position: fixed; border-radius: 50%; background: var(--press); opacity: .5;
++          pointer-events: none; transform: translate(-50%, -50%) scale(0);
++          animation: ripple .55s cubic-bezier(.2,.7,.3,1) forwards; }
++@keyframes ripple { to { transform: translate(-50%, -50%) scale(1); opacity: 0; } }
+ button:disabled { opacity: .45; cursor: default; }
+ :focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
+ ::selection { background: var(--select); }
+@@ -657,6 +672,9 @@
+ .pop.branches-menu .branch-list { min-height: 0; max-height: 320px; overflow-y: auto; overscroll-behavior: contain; }
+ .pop.branches-menu .empty { color: var(--muted); font-size: 13px; padding: 10px; margin: 0; }
+ /* the model chip's panel: a search, the models, the effort */
++.pop.settings-choice-menu { min-width: 132px; max-width: min(280px, calc(100vw - 16px)); padding: 5px; }
++.pop.settings-choice-menu button { justify-content: space-between; padding: 8px 10px; }
++.pop.settings-choice-menu button.on { color: var(--ink); font-weight: 600; }
+ .pop.models { width: min(340px, calc(100vw - 16px)); padding: 6px; display: flex; flex-direction: column; gap: 4px; }
+ .pop.models input { width: 100%; padding: 7px 10px; border: 1px solid var(--hair); border-radius: 7px;
+                     background: var(--bg); color: var(--ink); font: inherit; font-size: 13px; outline: none; }
+@@ -1236,6 +1254,27 @@
+   backdrop-filter: blur(3px); }
+ dialog.settings[open] { display: flex; flex-direction: column; }
+ .settings-select { display: none; }
++/* The hidden <select> that backs the section picker: never shown, at any width
++   (a phone re-displays .settings-select below, which this must not follow). */
++.settings-select-holder { display: none !important; }
++/* The section picker is a dialog-local popover. A local backdrop sits between
++   the settings page and the menu, so the page is dimmed/blurred while the menu
++   remains touchable. The menu is positioned in the dialog's coordinate system
++   by app.js and grows from the trigger. */
++.sections-backdrop { position: absolute; inset: 0; z-index: 30;
++  background: rgba(8, 8, 12, .24); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
++.pop.sections-menu { position: absolute; z-index: 31; min-width: 180px; width: 220px;
++  display: block; margin: 0; padding: 6px; background: var(--raised); border: 1px solid var(--hair);
++  border-radius: 10px; box-shadow: var(--shadow); transform-origin: top center;
++  transition: opacity var(--swift) var(--ease), transform var(--swift) var(--ease); }
++.pop.sections-menu.open { opacity: 1; transform: scale(1); }
++.pop.sections-menu:not(.open) { opacity: 0; transform: translateY(-6px) scale(.97); }
++.pop.sections-menu button { justify-content: space-between; padding: 11px 12px; font-size: 14px;
++  border-radius: 8px; }
++.pop.sections-menu button.on { color: var(--ink); font-weight: 500; }
++.pop.sections-menu button + button { border-top: 1px solid var(--hair); border-radius: 0; }
++.pop.sections-menu button:first-child { border-radius: 8px 8px 0 0; }
++.pop.sections-menu button:last-child { border-radius: 0 0 8px 8px; }
+ dialog.settings .tabs { flex: 1; min-height: 0; display: grid; grid-template-columns: 248px minmax(0, 1fr); }
+ dialog.settings .tabs nav { background: var(--side); border-right: 1px solid var(--hair); padding: 22px 14px 18px;
+   display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }

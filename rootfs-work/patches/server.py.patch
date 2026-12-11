@@ -1,0 +1,26 @@
+--- a/server.py
++++ b/server.py
+@@ -950,10 +950,20 @@
+                         raise ApiError(413, "This file is too large to download here. Use Show in folder instead.")
+                 except OSError:
+                     raise ApiError(404, "This file could not be found or read.") from None
+-                # Never serve model-written HTML/SVG as our page's origin, even when opened outside the UI.
++                # Android DownloadManager's Content-Disposition parser does not
++                # reliably understand RFC 5987 filename*=UTF-8''..., so send an
++                # ASCII filename it can use directly. Non-ASCII names fall back
++                # to freehand-download.<ext> instead of a broken percent string.
++                raw_name = path.name
++                if re.fullmatch(r"[A-Za-z0-9._() -]+", raw_name or ""):
++                    safe_name = raw_name
++                else:
++                    ext = Path(raw_name).suffix
++                    if not re.fullmatch(r"\.[A-Za-z0-9]{1,10}", ext or ""):
++                        ext = ""
++                    safe_name = "freehand-download" + ext
+                 self.reply(200, body, "application/octet-stream", {
+-                    "Content-Disposition": "attachment; filename=download; filename*=UTF-8''"
+-                                           + urllib.parse.quote(path.name, safe=""),
++                    "Content-Disposition": 'attachment; filename="' + safe_name + '"',
+                     "Content-Security-Policy": "sandbox; default-src 'none'; frame-ancestors 'none'",
+                 })
+         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "changes":
