@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Freehand ribbon spectrum: yellow -> orange -> pink -> purple -> blue -> cyan,
+     the same eight stops the web UI draws along its activity trace. A quiet track
+     stays visible under the unfilled part. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@android:id/background">
+        <shape android:shape="rectangle">
+            <corners android:radius="4dp" />
+            <solid android:color="#26262B" />
+        </shape>
+    </item>
+    <item android:id="@android:id/progress">
+        <clip>
+            <shape android:shape="rectangle">
+                <corners android:radius="4dp" />
+                <gradient
+                    android:angle="0"
+                    android:startColor="@color/fh_spectrum_1"
+                    android:centerColor="@color/fh_spectrum_5"
+                    android:endColor="@color/fh_spectrum_8"
+                    android:type="linear" />
+            </shape>
+        </clip>
+    </item>
+</layer-list>

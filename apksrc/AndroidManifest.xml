@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.msr.freehandbox"
-    android:versionCode="47"
-    android:versionName="0.1.47">
+    android:versionCode="48"
+    android:versionName="0.1.48">
 
     <!-- targetSdk 28 is deliberate: Android 10+ forbids executing binaries from
          the app's writable data directory (W^X policy) when targetSdk >= 29.
@@ -55,9 +55,9 @@
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
         <activity
-            android:name=".MainActivity"
+            android:name=".SetupActivity"
             android:exported="true"
-            android:launchMode="singleTask"
+            android:theme="@style/AppTheme"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize">
             <intent-filter>
@@ -65,6 +65,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
 
         <!-- The in-app browser the conversation opens external links in: multi-tab
              WebView with its own back stack. exported=false: only this app starts it. -->

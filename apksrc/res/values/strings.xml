@@ -98,4 +98,12 @@
     <string name="privilege_quick_whoami">当前用户名</string>
     <string name="privilege_quick_mounts">挂载点（前 20 行）</string>
     <string name="privilege_quick_clear">清空结果</string>
+
+    <string name="setup_title">FreehandBox</string>
+    <string name="setup_env_wait">正在准备 Linux 运行环境…</string>
+    <string name="setup_env_start">重新下载运行环境</string>
+    <string name="setup_env_done">运行环境就绪</string>
+    <string name="setup_env_failed">运行环境准备失败：%1$s</string>
+    <string name="setup_env_downloading">正在下载运行环境（%1$d%%）</string>
+    <string name="setup_env_unpack">正在解压运行环境…</string>
 </resources>

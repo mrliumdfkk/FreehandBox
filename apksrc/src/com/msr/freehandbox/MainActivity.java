@@ -64,6 +64,15 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        // First launch: no rootfs yet. The wizard downloads and installs it,
+        // then configures a model before this Activity ever starts a server.
+        if (!ServerController.isRootfsReady(this)) {
+            startActivity(new Intent(this, SetupActivity.class));
+            finish();
+            return;
+        }
+
         setContentView(R.layout.activity_main);
         status = findViewById(R.id.status);
         retry = findViewById(R.id.retry);

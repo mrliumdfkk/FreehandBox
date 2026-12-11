@@ -58,6 +58,36 @@ public final class ServerController {
         return booting;
     }
 
+    /** True once a usable rootfs is unpacked under filesDir. */
+    public static boolean isRootfsReady(Context context) {
+        File root = new File(context.getFilesDir(), "rootfs");
+        if (!new File(root, "usr/bin/python3").isFile()) return false;
+        return new File(context.getFilesDir(), VERSION_FILE).isFile();
+    }
+
+    /** Whether the APK carries a bundled rootfs payload (assets/rootfs/). */
+    public static boolean hasBundledRootfs(Context context) {
+        return hasAsset(context, "rootfs/rootfs.tar.gz")
+            && !readAsset(context, "rootfs/version.txt").trim().isEmpty();
+    }
+
+    /** The version of the bundled rootfs payload ("" when there is none). */
+    public static String bundledRootfsVersion(Context context) {
+        return readAsset(context, "rootfs/version.txt").trim();
+    }
+
+    /**
+     * Install the rootfs payload shipped in the APK (assets/rootfs). Used by
+     * the first-run wizard as the offline fallback when the release download
+     * is unavailable, and by normal boots when no downloaded rootfs exists.
+     */
+    public static synchronized void installBundledRootfs(Context context) throws Exception {
+        File gz = new File(context.getFilesDir(), "rootfs-bundled.tar.gz");
+        extractAsset(context, "rootfs/rootfs.tar.gz", gz);
+        installRootfsArchive(context, gz, bundledRootfsVersion(context));
+        gz.delete();
+    }
+
     /** The last known server URL, or null. Does NOT imply the server is alive. */
     public static String getServerUrl() {
         return serverUrl;
@@ -345,6 +375,28 @@ public final class ServerController {
         }
         Log.i(TAG, "rootfs swap: " + currentVersion + " -> " + assetVersion);
 
+        File gz = new File(filesDir, "rootfs.tar.gz");
+        extractAsset(context, "rootfs/rootfs.tar.gz", gz);
+        installRootfsArchive(context, gz, assetVersion);
+    }
+
+    /**
+     * Swap in a rootfs archive (bundled asset or a downloaded release) without
+     * an uninstall. The person's Freehand config (models, connections) lives
+     * inside the guest at root/.freehand/config.json, so it is copied out
+     * before the swap and copied back after -- an upgrade must not cost them
+     * their settings.
+     *
+     * <p>{@code version} becomes the {@code .rootfs-version} stamp compared on
+     * the next boot; the downloaded case uses the version from the release
+     * manifest, the bundled case the version.txt asset.
+     */
+    public static synchronized void installRootfsArchive(Context context, File gz, String version)
+            throws Exception {
+        File filesDir = context.getFilesDir();
+        File root = new File(filesDir, "rootfs");
+        File versionFile = new File(filesDir, VERSION_FILE);
+
         // Preserve the config across the swap.
         File canonical = new File(filesDir, USER_CONFIG_DIR + "/config.json");
         File guestConfig = new File(root, "root/.freehand/config.json");
@@ -356,7 +408,7 @@ public final class ServerController {
 
         File staged = freeDir(new File(filesDir, "rootfs.new"));
         deleteTree(staged);
-        unpackRootfs(context, staged);
+        unpackRootfs(context, gz, staged);
         if (canonical.isFile()) {
             try {
                 copyFile(canonical, new File(staged, "root/.freehand/config.json"));
@@ -380,7 +432,7 @@ public final class ServerController {
             retired.renameTo(root);
             throw new RuntimeException("could not swap the rootfs in");
         }
-        writeFile(versionFile, assetVersion);
+        writeFile(versionFile, version);
         Log.i(TAG, "rootfs swapped in; reaping the old tree in the background");
         reapInBackground(retired);
     }
@@ -505,20 +557,15 @@ public final class ServerController {
         }
     }
 
-    private static void unpackRootfs(Context context, File dest) throws Exception {
+    private static void unpackRootfs(Context context, File gz, File dest) throws Exception {
         long started = System.currentTimeMillis();
-        File filesDir = context.getFilesDir();
-        File gz = new File(filesDir, "rootfs.tar.gz");
-        extractAsset(context, "rootfs/rootfs.tar.gz", gz);
-
-        File tar = new File(filesDir, "rootfs.tar");
+        File tar = new File(context.getFilesDir(), "rootfs.tar");
         try (InputStream in = new GZIPInputStream(new FileInputStream(gz));
              OutputStream os = new FileOutputStream(tar)) {
             byte[] buf = new byte[65536];
             int n;
             while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
         }
-        gz.delete();
 
         dest.mkdirs();
         // toybox tar is always present on API 24+; extract as the app user.

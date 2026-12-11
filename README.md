@@ -4,6 +4,7 @@ FreehandBox 是一个 Android APK，把 [Microsoft FreeHand](https://github.com/
 
 ## 功能
 
+- 首次启动向导：自动安装内置 Alpine 运行环境（网络可用时优先尝试 Release 下载并校验，失败回退 APK 内置 payload），完成后直接进入 Freehand。模型服务商与 API Key 在 Freehand 自己的设置界面中配置。后续启动直接进入主界面。
 - 在 WebView 中运行 Freehand Web UI，保留终端、文件面板、Git、MCP 等能力。
 - 内置浏览器（`BrowserActivity`）：会话里的外部链接在应用内打开，不跳到系统浏览器。
 - 文件导出：需要 Android「所有文件访问」权限，文件写入 `Download/FreehandBox`。
@@ -27,6 +28,8 @@ Freehand server + workspace
 
 - `ServerService`：前台服务 + wake lock，保持本地服务器。
 - `ServerController`：进程内单例，负责解包 rootfs、启动 proot、读取启动地址。
+- `SetupActivity`：首次启动向导（运行环境安装进度，完成后进入主界面）。
+- `RootfsInstaller`：从 Release 下载并校验 rootfs；失败时回退到 APK 内置 payload。
 - `PrivilegeBridge`：Sum/Shizuku 特权桥；MCP 工具通过它访问 Android 主机。
 - `StorageAccess`：处理「所有文件访问」和导出目录。
 - `BrowserActivity`：应用内多标签浏览器。

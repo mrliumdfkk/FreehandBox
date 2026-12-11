@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- First-run setup: the Freehand mark breathing over a spectrum progress bar,
+     both directly under the logo so the page reads as one composed piece.
+     Palette and the gradient bar match the web UI's dark theme and the
+     logo-ribbon spectrum. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/fh_bg"
+    android:gravity="center_horizontal"
+    android:orientation="vertical"
+    android:paddingStart="32dp"
+    android:paddingEnd="32dp">
+
+    <FrameLayout
+        android:id="@+id/setup_logo_box"
+        android:layout_width="260dp"
+        android:layout_height="120dp"
+        android:layout_marginTop="96dp">
+
+        <View
+            android:id="@+id/setup_glow"
+            android:layout_width="140dp"
+            android:layout_height="140dp"
+            android:layout_gravity="center"
+            android:background="@drawable/fh_setup_glow" />
+
+        <!-- The official multi-colour ribbon f + Freehand lettering, generated
+             from logo-on-dark.svg (same drawable the app's splash uses). -->
+        <ImageView
+            android:id="@+id/setup_mark"
+            android:layout_width="240dp"
+            android:layout_height="69dp"
+            android:layout_gravity="center"
+            android:contentDescription="@string/setup_title"
+            android:src="@drawable/fh_logo" />
+    </FrameLayout>
+
+    <!-- The official wordmark above already says Freehand; only a short hint
+         of what is happening is needed here. -->
+    <TextView
+        android:id="@+id/setup_env_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="56dp"
+        android:text="@string/setup_env_wait"
+        android:textColor="@color/fh_muted"
+        android:textSize="13sp" />
+
+    <ProgressBar
+        android:id="@+id/setup_env_progress"
+        style="@style/SetupProgress"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:max="100"
+        android:progress="0" />
+
+    <TextView
+        android:id="@+id/setup_error"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:textColor="@color/fh_spectrum_3"
+        android:textSize="13sp"
+        android:visibility="gone" />
+
+    <Button
+        android:id="@+id/setup_env_button"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="@string/setup_env_start"
+        android:visibility="gone" />
+
+</LinearLayout>

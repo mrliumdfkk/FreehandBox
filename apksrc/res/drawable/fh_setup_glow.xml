@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A soft spectrum halo behind the mark, echoing the radial glow in the logo.
+     Saturated enough to read as colour, transparent at the edge so it melts
+     into the page. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <gradient
+        android:type="radial"
+        android:gradientRadius="50%"
+        android:centerX="50%"
+        android:centerY="50%"
+        android:startColor="#80A48BFF"
+        android:centerColor="#3DFF4D8D"
+        android:endColor="#00FFC42E" />
+</shape>

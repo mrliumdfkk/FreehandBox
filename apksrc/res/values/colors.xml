@@ -7,4 +7,14 @@
     <color name="fh_ink">#EDEDEF</color>
     <color name="fh_muted">#9B9BA4</color>
     <color name="fh_accent">#4F8CFF</color>
+    <!-- Freehand's brand accent and the eight stops of its logo ribbon. -->
+    <color name="fh_brand_accent">#A48BFF</color>
+    <color name="fh_spectrum_1">#FFC42E</color>
+    <color name="fh_spectrum_2">#FF8A2A</color>
+    <color name="fh_spectrum_3">#FF4A4A</color>
+    <color name="fh_spectrum_4">#FF4D8D</color>
+    <color name="fh_spectrum_5">#D43DD0</color>
+    <color name="fh_spectrum_6">#7A4DFF</color>
+    <color name="fh_spectrum_7">#3A78FF</color>
+    <color name="fh_spectrum_8">#22C3F3</color>
 </resources>
