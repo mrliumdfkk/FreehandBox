@@ -2,7 +2,10 @@
 <resources>
     <string name="app_name">FreehandBox</string>
     <string name="loading">Starting Freehand…</string>
-    <string name="loading_hint">First launch unpacks the Linux userspace; later launches reuse it.</string>
+    <!-- Shown only while the local server boots (cold start or after the system
+         stopped the app). The first-run unpack has its own wizard (SetupActivity),
+         so this hint must not claim every launch unpacks the userspace. -->
+    <string name="loading_hint">Starting the local Freehand server…</string>
     <string name="retry">Retry</string>
 
     <!-- In-app browser -->

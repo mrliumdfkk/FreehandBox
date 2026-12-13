@@ -4,10 +4,12 @@ import android.app.Activity;
 import android.app.DownloadManager;
 import android.content.Context;
 import android.content.Intent;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.provider.OpenableColumns;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -20,6 +22,11 @@ import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 
 /**
  * Boots a proot Linux userspace from bundled assets and shows Freehand's web
@@ -73,11 +80,10 @@ public class MainActivity extends Activity {
             return;
         }
 
-        setContentView(R.layout.activity_main);
-        status = findViewById(R.id.status);
-        retry = findViewById(R.id.retry);
-        retry.setOnClickListener(new RetryClick(this));
-
+        // Do not show the boot screen yet. The service normally keeps the
+        // server alive, so most relaunches can skip it entirely; the probe
+        // below decides between "show the page now" and "show the splash while
+        // the server starts". A real cold boot still gets the branded splash.
         // Register the Shizuku client listeners at app start so the binder is
         // captured as soon as Shizuku's provider hands it over -- this is what
         // makes FreehandBox eligible to appear in Shizuku's authorization list.
@@ -101,9 +107,11 @@ public class MainActivity extends Activity {
             startService(svc);
         }
 
-        // The service is booting in parallel; this thread just waits for the
-        // address and swaps the splash for the WebView.
-        new Thread(new BootTask(this)).start();
+        // The service normally keeps the server alive, so most relaunches can
+        // skip the "starting the server" screen entirely. Probe in the
+        // background first (never on the UI thread); only a real cold boot
+        // goes through the splash + BootTask path.
+        new Thread(new WarmStartCheck(this)).start();
     }
 
     @Override
@@ -197,6 +205,11 @@ public class MainActivity extends Activity {
         // name "Android" is what window.Android resolves to in app.js; addJavascriptInterface
         // exposes these @JavascriptInterface methods to the page's JS.
         web.addJavascriptInterface(new AndroidBridge(this), "Android");
+        // The startup folder is resolved inside Freehand's own web code (app.js
+        // start()): with no desktop bridge it falls back to the server's launch
+        // directory, which is /root -- upstream behaviour, and what keeps the
+        // files already in the guest home visible. Do not append a URL flag
+        // here -- the upstream page never reads one.
         web.loadUrl(url);
     }
 
@@ -478,9 +491,104 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != FILE_CHOOSER_REQUEST || fileCallback == null) return;
-        Uri[] result = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
-        fileCallback.onReceiveValue(result);
+        ValueCallback<Uri[]> callback = fileCallback;
         fileCallback = null;
+
+        Uri[] uris = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
+        if (uris == null || uris.length == 0) {
+            callback.onReceiveValue(null);
+            return;
+        }
+
+        // Freehand's web UI only accepts images/text as message attachments;
+        // a phone content:// URI has no desktop-style local path, so archives
+        // and other binaries are rejected with "Requires a local file path".
+        // Import every picked file into the guest home instead and reference it
+        // with @path in the composer, where Freehand's agent can open it.
+        final java.util.List<String> refs = new java.util.ArrayList<>();
+        for (Uri uri : uris) {
+            String ref = importToGuest(uri);
+            if (ref != null) refs.add(ref);
+        }
+        callback.onReceiveValue(null);        // never hand content:// to the web page
+
+        if (!refs.isEmpty()) {
+            insertPaths(refs);
+            String msg = refs.size() == 1
+                    ? "已导入 " + refs.get(0)
+                    : "已导入 " + refs.size() + " 个文件到 /root/imports";
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+        } else {
+            Toast.makeText(this, "导入失败", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** Copy a content:// (or file://) pick into the guest's /root/imports and
+     *  return the guest-side @path. Never trust the supplied display name:
+     *  strip separators so a malicious provider cannot escape the directory. */
+    private String importToGuest(Uri uri) {
+        String name = displayName(uri);
+        if (name == null || name.trim().isEmpty()) name = "import-" + System.currentTimeMillis();
+        name = new File(name).getName().replace('/', '_').replace('\\', '_');
+        File dir = new File(getFilesDir(), "rootfs/root/imports");
+        if (!dir.isDirectory() && !dir.mkdirs()) return null;
+        File dst = uniqueFile(dir, name);
+        try (InputStream in = getContentResolver().openInputStream(uri);
+             OutputStream out = new FileOutputStream(dst)) {
+            if (in == null) return null;
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            return "/root/imports/" + dst.getName();
+        } catch (Exception e) {
+            dst.delete();
+            return null;
+        }
+    }
+
+    private String displayName(Uri uri) {
+        if ("file".equals(uri.getScheme())) return uri.getLastPathSegment();
+        try (Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) return c.getString(idx);
+            }
+        } catch (Exception ignored) {}
+        return uri.getLastPathSegment();
+    }
+
+    private static File uniqueFile(File dir, String name) {
+        File f = new File(dir, name);
+        if (!f.exists()) return f;
+        int dot = name.lastIndexOf('.');
+        String base = dot > 0 ? name.substring(0, dot) : name;
+        String ext = dot > 0 ? name.substring(dot) : "";
+        for (int i = 2; i < 1000; i++) {
+            f = new File(dir, base + "-" + i + ext);
+            if (!f.exists()) return f;
+        }
+        return new File(dir, "import-" + System.nanoTime() + ext);
+    }
+
+    /** Insert guest paths into the Freehand composer, at the caret, quoted
+     *  when they contain whitespace (the same rule as the web UI's insertPaths). */
+    private void insertPaths(final java.util.List<String> paths) {
+        if (web == null || paths.isEmpty()) return;
+        StringBuilder arr = new StringBuilder("[");
+        for (int i = 0; i < paths.size(); i++) {
+            if (i > 0) arr.append(',');
+            arr.append(org.json.JSONObject.quote(paths.get(i)));
+        }
+        arr.append(']');
+        String js = "(function(){var p=" + arr + ",e=document.getElementById('input');"
+                + "if(!e)return;var at=e.selectionStart==null?e.value.length:e.selectionStart;"
+                + "var before=e.value.slice(0,at),after=e.value.slice(e.selectionEnd==null?at:e.selectionEnd);"
+                + "var names=p.map(function(s){return s.indexOf(' ')>=0?JSON.stringify(s):s;});"
+                + "var text=names.join(' ');var pad=before&&!/\\s$/.test(before)?' ':'';"
+                + "var ins=pad+text+(after.startsWith(' ')?'':' ');"
+                + "e.value=before+ins+after;e.focus();e.setSelectionRange(before.length+ins.length,before.length+ins.length);"
+                + "e.dispatchEvent(new Event('input',{bubbles:true}));})()";
+        web.evaluateJavascript(js, null);
     }
 
     @Override
@@ -552,6 +660,51 @@ public class MainActivity extends Activity {
         if (fileCallback != null) {
             fileCallback.onReceiveValue(null);
             fileCallback = null;
+        }
+    }
+
+    /**
+     * Warm-start shortcut. A relaunch after a brief backgrounding usually finds
+     * the foreground service's server still answering, and then there is no
+     * reason to show the "starting the server" screen at all: the page is
+     * swapped in directly. If the server is gone (true cold start, or the
+     * system killed the process), fall back to the normal boot path. Runs off
+     * the UI thread because it performs one short HTTP probe.
+     */
+    private static final class WarmStartCheck implements Runnable {
+        private final MainActivity activity;
+
+        WarmStartCheck(MainActivity activity) {
+            this.activity = activity;
+        }
+
+        @Override
+        public void run() {
+            final String url = ServerController.getServerUrl();
+            if (url != null && ServerController.isServerUp()) {
+                activity.runOnUiThread(new ShowWeb(activity, url));
+            } else {
+                activity.runOnUiThread(new ColdStart(activity));
+            }
+        }
+    }
+
+    /** Install the branded boot screen, then start the (slow) server boot. */
+    private static final class ColdStart implements Runnable {
+        private final MainActivity activity;
+
+        ColdStart(MainActivity activity) {
+            this.activity = activity;
+        }
+
+        @Override
+        public void run() {
+            if (activity.isFinishing()) return;
+            activity.setContentView(R.layout.activity_main);
+            activity.status = activity.findViewById(R.id.status);
+            activity.retry = activity.findViewById(R.id.retry);
+            activity.retry.setOnClickListener(new RetryClick(activity));
+            new Thread(new BootTask(activity)).start();
         }
     }
 
