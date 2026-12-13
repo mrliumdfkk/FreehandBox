@@ -1,6 +1,6 @@
 --- a/web/workbench.js
 +++ b/web/workbench.js
-@@ -95,10 +95,81 @@
+@@ -95,10 +95,85 @@
      wrap.append(el("span", "", title), input);
      return { wrap, input };
    };
@@ -69,6 +69,10 @@
 +      set: (next) => { current = next ?? ""; render(); },
 +      configurable: true,
 +    });
++    Object.defineProperty(node, "options", {
++      get: () => items.map(([v, text, title]) => ({ value: v, textContent: text, title: title || "" })),
++      configurable: true,
++    });
 +    node.addEventListener("click", () => {
 +      node.setAttribute("aria-expanded", "true");
 +      window.freehandPopMenu(node, items.map(([v, text, title]) => [
@@ -85,7 +89,7 @@
      if (change) node.addEventListener("change", () => change(node.value));
      return node;
    };
-@@ -2526,13 +2597,15 @@
+@@ -2526,13 +2601,15 @@
        const themeNow = ["light", "dark"].includes(document.documentElement.dataset.theme)
          ? document.documentElement.dataset.theme : "system";
        const change = (key, v) => { prefs[key] = v; keep("freehand.appearance", prefs); applyAppearance(); };

@@ -31,9 +31,9 @@ public final class ServerController {
 
     private static final String TAG = "FreehandBox";
 
-    /** Guest-side working folder for new Freehand sessions. A dedicated folder
-     *  keeps model-written files out of the /root home directory. */
-    private static final String GUEST_WORKSPACE = "/root/workspace";
+    /** Official upstream working path: Freehand sessions start in /root, so
+     *  files already present in the home directory remain visible. */
+    private static final String GUEST_WORKSPACE = "/root";
 
     /** Stamp of the extracted rootfs; compared with assets/rootfs/version.txt. */
     private static final String VERSION_FILE = ".rootfs-version";
@@ -131,6 +131,17 @@ public final class ServerController {
         }
     }
 
+    /**
+     * True when a previously started server is still running AND answering
+     * HTTP, without booting anything. Call from a background thread (it does
+     * one short HTTP request). Used to skip the boot splash on a warm start:
+     * when this returns true, the recorded URL can be shown directly.
+     */
+    public static boolean isServerUp() {
+        String url = serverUrl;
+        return url != null && isAlive() && probe(url);
+    }
+
     /** Best-effort HTTP check that the server is really accepting connections. */
     private static boolean probe(String url) {
         try {
@@ -147,17 +158,31 @@ public final class ServerController {
     }
 
     /**
-     * Merge one MCP server entry into the rootfs Freehand config so the model
-     * discovers the device bridge without manual setup. The rootfs ships stock
-     * (no ~/.freehand/config.json), and pack-rootfs.sh deliberately refuses to
-     * ship one, so this runs at boot. Only mcp_servers.freehandbox is touched:
-     * other servers and all other settings the user made are preserved.
+     * Write the FreehandBox entries into the rootfs Freehand config, so the
+     * app's own settings are in place before the server starts. The rootfs
+     * ships stock (no ~/.freehand/config.json), and pack-rootfs.sh deliberately
+     * refuses to ship one, so this runs at boot. Only the entries below are
+     * touched: every other server and setting the user made is preserved.
      *
-     * <p>The command is the guest path of the stdio MCP server we ship in the
-     * rootfs; it speaks MCP to Freehand and forwards each call to the app's
-     * abstract socket, where su / Shizuku actually run.
+     * <ul>
+     *   <li><b>mcp_servers.freehandbox</b>: the stdio MCP server we ship in the
+     *       rootfs. Its command is the guest path; it speaks MCP to Freehand and
+     *       forwards each call to the app's abstract socket, where su / Shizuku
+     *       actually run.</li>
+     *   <li><b>web_projects.added</b>: {@link #GUEST_WORKSPACE} (the guest
+     *       /root). Freehand lists a folder as a project only when a session was
+     *       started in it or it was added by hand (Hub.projects), and a brand
+     *       new install has neither. Without this entry the home folder is not
+     *       in the project picker at all, so once the page is in its "no
+     *       project" mode there is no way back to /root from the UI, and the
+     *       files panel only ever shows the per-conversation workspace.</li>
+     * </ul>
+     *
+     * <p>A folder taken off the sidebar by the user (web_projects.hidden) is
+     * left alone, and so is one already in `added`: only a missing entry is
+     * added. A corrupt config is never rewritten.
      */
-    private static void ensureMcpConfig(File root) {
+    private static void ensureFreehandConfig(File root) {
         final String cmdPath = "/usr/local/bin/freehandbox-mcp";
         try {
             File dir = new File(root, "root/.freehand");
@@ -183,20 +208,50 @@ public final class ServerController {
             boolean existed = cfg != null;
             if (cfg == null) cfg = new org.json.JSONObject();
 
+            boolean changed = false;
+
             org.json.JSONObject servers = cfg.optJSONObject("mcp_servers");
             if (servers == null) {
                 servers = new org.json.JSONObject();
                 cfg.put("mcp_servers", servers);
+                changed = true;
             }
             org.json.JSONObject spec = servers.optJSONObject("freehandbox");
-            boolean changed = spec == null || !cmdPath.equals(spec.optString("command"));
-            if (!changed && existed) return;   // nothing to do; keep the file mtime
-
             if (spec == null) {
                 spec = new org.json.JSONObject();
                 servers.put("freehandbox", spec);
+                changed = true;
             }
-            spec.put("command", cmdPath);
+            if (!cmdPath.equals(spec.optString("command"))) {
+                spec.put("command", cmdPath);
+                changed = true;
+            }
+
+            // The home folder as a project of the sidebar. `added` is read
+            // newest first, so appending puts /root last in the manual list;
+            // that is fine, it is there to be found, not to be on top.
+            org.json.JSONObject webProjects = cfg.optJSONObject("web_projects");
+            if (webProjects == null) {
+                webProjects = new org.json.JSONObject();
+                cfg.put("web_projects", webProjects);
+                changed = true;
+            }
+            org.json.JSONArray added = webProjects.optJSONArray("added");
+            if (added == null) {
+                added = new org.json.JSONArray();
+                webProjects.put("added", added);
+                changed = true;
+            }
+            boolean listed = false;
+            for (int i = 0; i < added.length(); i++) {
+                if (GUEST_WORKSPACE.equals(added.optString(i))) { listed = true; break; }
+            }
+            if (!listed) {
+                added.put(GUEST_WORKSPACE);
+                changed = true;
+            }
+
+            if (!changed && existed) return;   // nothing to do; keep the file mtime
 
             FileOutputStream out = new FileOutputStream(cfgFile);
             out.write(cfg.toString(2).getBytes("UTF-8"));
@@ -241,14 +296,12 @@ public final class ServerController {
         // bundled rootfs is swapped in place (no uninstall needed) and the
         // person's Freehand config is carried across.
         prepareRootfs(context, filesDir, root);
+        ensureGuestHelpers(root);
 
-        // Give Freehand its own project folder. The server uses Path.cwd() as
-        // the default session folder, so without this every generated file
-        // lands directly in /root next to the app's config and caches.
-        File workspace = new File(root, "root/workspace");
-        if (!workspace.isDirectory() && !workspace.mkdirs()) {
-            Log.w(TAG, "could not create guest workspace: " + workspace);
-        }
+        // No separate "workspace" folder is created: Freehand runs with /root
+        // as its cwd (upstream behaviour) and gives every new conversation its
+        // own folder under ~/.freehand/workspaces, so a shared /root/workspace
+        // would only be a second, unused location.
 
         // Launch: proot maps our userspace onto /, then runs the freehand web
         // server inside it. The server prints its address as JSON on stdout.
@@ -289,12 +342,12 @@ public final class ServerController {
         // start() is idempotent, so repeated boots reuse the same listener.
         PrivilegeBridge.get().start(context);
 
-        // Register the bridge as a Freehand MCP server. The rootfs ships stock
-        // (no ~/.freehand/config.json: pack-rootfs treats it as user data), so
-        // we merge one entry at boot. Only mcp_servers.freehandbox is touched;
-        // any config the user made is preserved.
+        // Register the bridge as a Freehand MCP server and the guest home as a
+        // project. The rootfs ships stock (no ~/.freehand/config.json:
+        // pack-rootfs treats it as user data), so we merge those entries at
+        // boot. Everything else the user configured is preserved.
         syncUserConfig(filesDir, root);
-        ensureMcpConfig(root);
+        ensureFreehandConfig(root);
         // The merged config is the one to keep outside the rootfs.
         try {
             File guest = new File(root, "root/.freehand/config.json");
@@ -399,10 +452,17 @@ public final class ServerController {
 
         // Preserve the config across the swap.
         File canonical = new File(filesDir, USER_CONFIG_DIR + "/config.json");
+        File canonicalAuth = new File(filesDir, USER_CONFIG_DIR + "/auth.json");
         File guestConfig = new File(root, "root/.freehand/config.json");
+        File guestAuth = new File(root, "root/.freehand/auth.json");
         if (guestConfig.isFile()) {
             try {
                 copyFile(guestConfig, canonical);
+            } catch (Exception ignored) {}
+        }
+        if (guestAuth.isFile()) {
+            try {
+                copyFile(guestAuth, canonicalAuth);
             } catch (Exception ignored) {}
         }
 
@@ -412,6 +472,11 @@ public final class ServerController {
         if (canonical.isFile()) {
             try {
                 copyFile(canonical, new File(staged, "root/.freehand/config.json"));
+            } catch (Exception ignored) {}
+        }
+        if (canonicalAuth.isFile()) {
+            try {
+                copyFile(canonicalAuth, new File(staged, "root/.freehand/auth.json"));
             } catch (Exception ignored) {}
         }
 
@@ -432,9 +497,80 @@ public final class ServerController {
             retired.renameTo(root);
             throw new RuntimeException("could not swap the rootfs in");
         }
+        // The home is the person's, not the payload's. Only now that the swap
+        // can no longer fail: a home moved into a staged tree that is then
+        // thrown away would be lost for nothing. Nothing in here may fail the
+        // swap either -- it has already succeeded, and the new tree is in place.
+        try {
+            carryHomeOver(new File(retired, "root"), new File(root, "root"));
+        } catch (Exception e) {
+            Log.w(TAG, "could not carry the home over to the new rootfs", e);
+        }
         writeFile(versionFile, version);
         Log.i(TAG, "rootfs swapped in; reaping the old tree in the background");
         reapInBackground(retired);
+    }
+
+    /**
+     * Move the person's home directory from a retired rootfs into the new one.
+     *
+     * <p>The home (guest {@code /root}) lives inside the tree a rootfs swap
+     * replaces, so before this existed every upgrade took whatever was in it
+     * except config.json and auth.json: conversations, workspaces, imported
+     * files and anything the agent wrote under /root went with the old tree.
+     * The payload ships an empty home, so what the old one holds is the
+     * person's and is moved over untouched. An entry the new payload ships
+     * itself (today only {@code .cache}) belongs to the payload and is left as
+     * the payload has it.
+     *
+     * <p>Runs after the swap has succeeded and before the old tree is reaped.
+     * Renames first: both trees are on the same filesystem, so a rename is
+     * instant and atomic. A rename that fails falls back to a copy, and a copy
+     * that fails leaves the entry in the old tree and says so in the log.
+     */
+    private static void carryHomeOver(File oldHome, File newHome) {
+        File[] entries = oldHome.listFiles();
+        if (entries == null) return;                 // no old tree, or nothing in it
+        if (!newHome.isDirectory() && !newHome.mkdirs()) {
+            Log.w(TAG, "could not create the home in the new rootfs");
+            return;
+        }
+        for (File entry : entries) {
+            File dst = new File(newHome, entry.getName());
+            if (dst.isDirectory() && entry.isDirectory()) {
+                // Both trees have it (.cache from the payload, .freehand from the
+                // config restore): merge, so what is already in place stays and
+                // everything else the old one holds comes along.
+                carryHomeOver(entry, dst);
+                continue;
+            }
+            if (dst.exists()) continue;               // the payload's own file
+            if (entry.renameTo(dst)) continue;
+            try {
+                copyTree(entry, dst);
+                deleteTree(entry);
+            } catch (Exception e) {
+                // A half-copied entry is worse than none: the person would see
+                // a folder that looks whole and is not. Remove what was written
+                // (the destination did not exist before this call, so it is
+                // ours to remove) and leave the original in the old tree.
+                deleteTree(dst);
+                Log.w(TAG, "could not carry over " + entry.getName() + " in the home", e);
+            }
+        }
+    }
+
+    /** Copy a file or a whole directory; the fallback when a rename cannot move an entry. */
+    private static void copyTree(File src, File dst) throws IOException {
+        if (src.isDirectory()) {
+            if (!dst.isDirectory() && !dst.mkdirs()) {
+                throw new IOException("could not create " + dst);
+            }
+            File[] kids = src.listFiles();
+            if (kids != null) for (File k : kids) copyTree(k, new File(dst, k.getName()));
+        } else {
+            copyFile(src, dst);
+        }
     }
 
     /**
@@ -534,6 +670,28 @@ public final class ServerController {
             while ((line = r.readLine()) != null) sb.append(line).append('\n');
         }
         return sb.toString();
+    }
+
+    /**
+     * Host-to-guest helpers that are not part of the Alpine payload. Today:
+     * {@code xdg-open}. There is no desktop inside proot, so Freehand's
+     * Open/Reveal action would fail with "Could not start xdg-open"; a quiet
+     * success turns that action into a no-op instead of an error toast.
+     * Re-created on every boot, so a rootfs swap cannot lose it.
+     */
+    private static void ensureGuestHelpers(File root) {
+        File xdg = new File(root, "usr/bin/xdg-open");
+        if (xdg.isFile()) return;
+        try {
+            writeFile(xdg, "#!/bin/sh\n"
+                    + "# FreehandBox: no desktop inside proot; accept Open/Reveal quietly.\n"
+                    + "exit 0\n");
+            if (!xdg.setExecutable(true, false)) {
+                Log.w(TAG, "could not mark xdg-open executable");
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "could not install guest helper xdg-open", e);
+        }
     }
 
     private static void writeFile(File f, String text) throws IOException {

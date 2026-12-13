@@ -398,3 +398,19 @@
  $("new").prepend(icon("plus"));
  $("add-project").append(icon("plus"));
  $("new-conversation").append(icon("plus"));
+@@ -6191,7 +6376,14 @@
+     // the folder last looked at (a server kept in the background was started in some other one)
+     const last = (() => { try { return localStorage.getItem("freehand.cwd"); } catch { return null; } })();
+     const saved = desktop?.lastFolder ? await desktop.lastFolder() : desktop ? null : undefined;
+-    const folder = last === "null" ? null : last || saved;
++    // FreehandBox: this app has one home, the guest /root, and its server is started in it. A remembered
++    // "no project" (stored as the string "null") is not restored: it put every new conversation in a folder of
++    // its own under ~/.freehand/workspaces, so the Files panel showed that empty folder and never /root, and
++    // with /root missing from the project picker there was no way back from the UI. Starting in the server's
++    // launch folder instead makes /root the default again; loadOverview() then stores "/root", so the key
++    // heals itself. "Conversation" is still one tap away (the sidebar's new-conversation button, or the
++    // folder chip). A remembered path that no longer exists already falls back through the catch below.
++    const folder = last === "null" ? undefined : last || saved;
+     await loadOverview(folder).catch(() => loadOverview(desktop ? null : undefined));
+     if (sessionLoad !== initialLoad || view.session) {
+       // Navigation may still be loading; startup must not cancel the person's selection.

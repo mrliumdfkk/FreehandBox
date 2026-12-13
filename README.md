@@ -22,12 +22,14 @@ Alpine aarch64 rootfs (proot, targetSdk 28)
     │  python3 -m freehand web --no-open --json
     ▼
 Freehand server + workspace
-    └── /root/workspace（启动目录）
-    └── /root/.freehand/workspaces/<sid>（新建会话的工作区）
+    └── /root（启动目录，也是新建会话的工作目录：上游行为）
+    └── /root/.freehand/workspaces/<sid>（「Conversation」会话各自的文件夹）
 ```
 
 - `ServerService`：前台服务 + wake lock，保持本地服务器。
 - `ServerController`：进程内单例，负责解包 rootfs、启动 proot、读取启动地址。
+  换入新 rootfs 时会把旧 `/root` 里的内容整体搬到新 `/root`（会话、工作区、导入的文件），升级不再丢文件。
+  启动时把 `/root` 写进 Freehand 配置的 `web_projects.added`，保证它始终出现在项目选择器里。
 - `SetupActivity`：首次启动向导（运行环境安装进度，完成后进入主界面）。
 - `RootfsInstaller`：从 Release 下载并校验 rootfs；失败时回退到 APK 内置 payload。
 - `PrivilegeBridge`：Sum/Shizuku 特权桥；MCP 工具通过它访问 Android 主机。
@@ -38,7 +40,7 @@ Freehand server + workspace
 
 - `apksrc/`：APK 源码（Java、资源、Shizuku jar、proot 运行时）。
 - `rootfs-work/`：Alpine rootfs 打包脚本、补丁和 MCP 桥。
-  - `patches/`：相对 Freehand 0.1.3 的源码补丁（Web UI、下载文件名、工作区等）。
+  - `patches/`：相对 Freehand 0.1.3 的源码补丁，只做 Android WebView 适配（Web UI 弹层与输入法、下载文件名、提示文字等）；会话、工作区、启动目录都走上游逻辑，不再打补丁。
   - `mcp/freehandbox-mcp`：暴露 Android 特权和 WebView 浏览器的 MCP 服务器。
 - `bin/aapt2`：aarch64 主机上的 aapt2 包装器（通过 qemu 运行 x86_64 版本）。
 - `build-apk.sh`：构建 APK。

@@ -31,7 +31,7 @@ public final class ServerService extends Service {
 
     private static final String CHANNEL_ID = "freehand_server";
     private static final int NOTIFICATION_ID = 1;
-    private static final String BOOTING_TEXT = "Starting Linux userspace…";
+    private static final String BOOTING_TEXT = "Starting the Freehand server…";
 
     /** Partial wake lock: keeps the CPU awake for the server while the screen is
      *  off, so agent turns and browser automation are not suspended. Held for the
